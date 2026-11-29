@@ -361,7 +361,11 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
     private suspend fun applyPlan(plan: TeachingPlan, at: Long): String {
         val old = settings().optJSONObject(teachingPlanKey)?.let(TeachingPlan::fromJson)
         val changes = old?.let { teachingPlanChanges(it, plan) }.orEmpty()
-        if (old == null || changes.isNotEmpty()) setSetting(teachingPlanKey, plan.copy(savedAt = at).toJson())
+        if (old == null || changes.isNotEmpty()) {
+            setSetting(teachingPlanKey, plan.copy(savedAt = at).toJson())
+        } else if (old.sourceId != plan.sourceId) {
+            setSetting(teachingPlanKey, old.copy(sourceId = plan.sourceId).toJson())
+        }
         return if (old == null) "已保存教学计划" else recordChanges(CaptureKind.Plan, null, at, changes)
     }
 

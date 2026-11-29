@@ -542,7 +542,7 @@ internal class CampusCapture(
             when (reply.text("status")) {
                 "action" -> {
                     if (headless) {
-                        skip(if (target == CaptureKind.Plan) "教学计划需要手动选择" else "请在前台完成这项操作")
+                        skip(if (target == CaptureKind.Plan) reply.text("message") else "请在前台完成这项操作")
                     } else {
                         status = reply.text("message")
                         interactive = true
@@ -557,7 +557,7 @@ internal class CampusCapture(
                         batch = when (target) {
                             CaptureKind.Plan -> {
                                 val plan = parseTeachingPlan(reply)
-                                if (requestedPlanId != null && plan.sourceId != requestedPlanId) {
+                                if (requestedPlanId != null && plan.sourceId != requestedPlanId && !reply.optBoolean("onlyPlan")) {
                                     skip("请在前台重新选择教学计划")
                                     return
                                 }

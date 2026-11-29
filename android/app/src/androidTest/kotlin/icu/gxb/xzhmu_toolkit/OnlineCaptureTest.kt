@@ -42,10 +42,16 @@ class OnlineCaptureTest {
             assertTrue(store.load().unreadChanges.isEmpty())
             assertEquals(timetable.sessions, store.load().pendingTimetables.single().sessions)
             assertEquals(plan.copy(savedAt = time), store.load().rawPlan)
+            val identifiedPlan = plan.copy(sourceId = "plan-key")
+            val checks = store.applyOnlineCapture(CaptureBatch(plan = identifiedPlan), time + 5)
+            assertEquals("无变化", checks.getValue(CaptureKind.Plan))
             database.close()
             database = open()
             store = ToolkitStore(database)
             assertEquals(timetable.term, store.load().pendingTimetables.single().term)
+            assertEquals(identifiedPlan.copy(savedAt = time), store.load().rawPlan)
+            assertTrue(store.load().unreadChanges.isEmpty())
+            assertEquals(time + 5, store.load().lastModuleChecks.getValue(CaptureKind.Plan).checkedAt)
             val changed = initial.copy(grades = listOf(grade.copy(cj = "90")), plan = plan.copy(graduationCredits = 8.0),
                 exams = exams.copy(exams = listOf(exam.copy(venue = "A102"))),
                 timetable = timetable.copy(sessions = listOf(lecture.copy(location = "B201"))))
@@ -62,6 +68,10 @@ class OnlineCaptureTest {
             assertEquals("A101", examChange.beforeExam?.venue)
             assertEquals("A102", examChange.afterExam?.venue)
             assertEquals(lab, data.unreadChanges.single { it.action == "取消" }.beforeSession)
+            val planChange = data.unreadChanges.single { it.kind == CaptureKind.Plan }
+            assertTrue(planChange.details.single().startsWith("毕业学分 "))
+            assertEquals(identifiedPlan.sourceId, planChange.before?.getString("sourceId"))
+            assertEquals(plan.sourceId, planChange.after?.getString("sourceId"))
             assertEquals(8.0, data.rawPlan?.graduationCredits)
             store.markChangesRead(listOf(gradeChange.id))
             val expectedIds = data.unreadChanges.map { it.id }.toSet() - gradeChange.id

@@ -148,7 +148,7 @@ internal fun teachingPlanChanges(old: TeachingPlan, new: TeachingPlan): List<Cha
         "sourceId" to plan.sourceId)
     val a = header(old)
     val b = header(new)
-    val fields = differences(a, b, mapOf("programName" to "专业", "graduationCredits" to "毕业学分", "sourceId" to "计划编号"))
+    val fields = differences(a, b, mapOf("programName" to "专业", "graduationCredits" to "毕业学分"))
     if (fields.isNotEmpty()) add(ChangeDetail("教学计划", a, b, fields))
     for ((oldCourse, newCourse) in matchedChanges(old.courses, new.courses, PlannedCourse::key)) {
         val before = oldCourse?.toJson()

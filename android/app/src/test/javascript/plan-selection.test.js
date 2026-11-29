@@ -10,10 +10,10 @@ const jquery = readFileSync(require.resolve('jquery'), 'utf8');
 const jqGrid = readFileSync(require.resolve('free-jqgrid/js/jquery.jqgrid.src.js'), 'utf8');
 const script = readFileSync(new URL('../../main/assets/capture/plan.js', import.meta.url), 'utf8');
 
-const anatomy = { planKey: '24105', kch: 'MED01', kcmc: '解剖学' };
-const histology = { planKey: '39412', kch: 'MED02', kcmc: '组织学' };
+const anatomy = { jxzxjhxx_id: '24105', kch: 'MED01', kcmc: '解剖学' };
+const histology = { jxzxjhxx_id: '39412', kch: 'MED02', kcmc: '组织学' };
 
-function openPlanPage(t, data, { rememberedId, stableKey = true } = {}) {
+function openPlanPage(t, data, { rememberedId, stableKey = true, pageSize } = {}) {
   const { window } = new JSDOM(`
     <table id="tabGrid"></table>
     <a href="#messages">课程信息</a>
@@ -40,11 +40,15 @@ function openPlanPage(t, data, { rememberedId, stableKey = true } = {}) {
   const $ = window.jQuery;
   const plans = $('#tabGrid').jqGrid({
     datatype: 'local',
-    data,
-    colModel: [{ name: 'planKey', key: stableKey }, { name: 'kcmc' }],
+    colModel: [
+      ...(stableKey ? [{ name: 'jxzxjhxx_id', key: true, hidden: true }] : []),
+      { name: 'kch' }, { name: 'kcmc' },
+    ],
     idPrefix: 'plan_',
     multiselect: true,
   });
+  data.forEach((plan, index) => plans.jqGrid('addRowData', `plan_${index + 1}`, plan));
+  if (pageSize) plans.jqGrid('setGridParam', { rowNum: pageSize }).trigger('reloadGrid');
   const courseTab = window.document.querySelector('a[href="#messages"]');
   const coursePanel = window.document.getElementById('messages');
   const selectedRows = () => plans.jqGrid('getGridParam', 'selarrrow');
@@ -64,8 +68,9 @@ function openPlanPage(t, data, { rememberedId, stableKey = true } = {}) {
   return {
     reply,
     selectedRows,
-    selectPlan(id) {
-      window.document.getElementById(`plan_${id}`).querySelector('input[type=checkbox]').click();
+    plans,
+    selectPlan(rowNumber) {
+      window.document.getElementById(`plan_${rowNumber}`).querySelector('input[type=checkbox]').click();
       courseTab.click();
     },
   };
@@ -73,21 +78,35 @@ function openPlanPage(t, data, { rememberedId, stableKey = true } = {}) {
 
 test('前台实际选择的培养方案可以在后台从重排后的列表找到', { timeout: 8000 }, async (t) => {
   const foreground = openPlanPage(t, [anatomy, histology]);
-  foreground.selectPlan(histology.planKey);
+  foreground.selectPlan(2);
   const selected = await foreground.reply;
   assert.equal(selected.status, 'ok');
-  assert.equal(selected.planId, histology.planKey);
+  assert.equal(selected.onlyPlan, false);
+  assert.equal(selected.planId, histology.jxzxjhxx_id);
   assert.equal(selected.courses[0].kch, histology.kch);
 
   const background = openPlanPage(t, [histology, anatomy], { rememberedId: selected.planId });
   const repeated = await background.reply;
   assert.equal(repeated.status, 'ok');
+  assert.equal(repeated.onlyPlan, false);
   assert.equal(repeated.planId, selected.planId);
   assert.equal(repeated.courses[0].kch, histology.kch);
 });
 
-test('上次选择的培养方案失效时，请求选择并保留当前方案的未选中状态', { timeout: 8000 }, async (t) => {
-  const background = openPlanPage(t, [anatomy], { rememberedId: histology.planKey });
+test('学校仅返回一个培养方案时，旧标识失效也能采集并保存当前业务主键', { timeout: 8000 }, async (t) => {
+  const background = openPlanPage(t, [anatomy], { rememberedId: '7' });
+  const result = await background.reply;
+  assert.equal(result.status, 'ok');
+  assert.equal(result.onlyPlan, true);
+  assert.equal(result.planId, anatomy.jxzxjhxx_id);
+  assert.equal(result.courses[0].kch, anatomy.kch);
+});
+
+test('学校返回多个培养方案且旧标识失效时，请求选择并保持未选中状态', { timeout: 8000 }, async (t) => {
+  const background = openPlanPage(t, [anatomy, histology], { rememberedId: '1', pageSize: 1 });
+  assert.equal(background.plans.jqGrid('getGridParam', 'records'), 2);
+  assert.equal(background.plans.jqGrid('getGridParam', 'lastpage'), 2);
+  assert.equal(background.plans.find('tr.jqgrow').length, 1);
   assert.equal((await background.reply).status, 'action');
   assert.equal(background.selectedRows().length, 0);
 });
@@ -96,6 +115,7 @@ test('没有业务主键时可采集单一方案，结果中的方案标识为�
   const page = openPlanPage(t, [anatomy], { stableKey: false });
   const result = await page.reply;
   assert.equal(result.status, 'ok');
+  assert.equal(result.onlyPlan, true);
   assert.equal(result.planId, null);
   assert.equal(result.courses[0].kch, anatomy.kch);
 });

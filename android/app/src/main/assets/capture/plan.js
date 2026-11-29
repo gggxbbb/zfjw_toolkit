@@ -8,14 +8,15 @@
   var requestedPlanId = window.__toolkitPlanId;
   function clean(v) { return String(v == null ? '' : v).replace(/[\s\u200b-\u200f\ufeff]/g, '').trim(); }
   function sourceId(grid, row) {
-    if (!row || !row.id) return null;
-    var prefix = grid.jqGrid('getGridParam', 'idPrefix') || '';
-    var id = row.id.startsWith(prefix) ? row.id.slice(prefix.length) : row.id;
+    if (!row) return null;
     var key = grid.jqGrid('getGridParam', 'keyName');
     var readerId = grid.jqGrid('getGridParam', 'jsonReader')?.id;
-    // jqGrid 可以为缺少主键的行生成临时标识。
-    if (!id.trim() || /^jqg\d+$/i.test(id) || (/^\d+$/.test(id) && !key && (!readerId || readerId === 'id'))) return null;
-    return id;
+    if (!key && typeof readerId === 'string' && readerId !== 'id') key = readerId;
+    if (!key) return null;
+    // 学校的培养方案主键在数据列中，页面行号可能随每次查询变化。
+    var value = grid.jqGrid('getRowData', row.id)[key];
+    if (value == null || value === '') value = grid.jqGrid('getLocalRow', row.id)?.[key];
+    return typeof value === 'string' || typeof value === 'number' ? String(value).trim() || null : null;
   }
   function currentPlan(grid, rows) {
     var selection = grid.jqGrid('getGridParam', 'multiselect')
@@ -26,7 +27,7 @@
     if (window.__zfjwPlanRunId !== runId) return;
     try { window.toolkitCapture.postMessage(JSON.stringify(p)); } catch (_) {}
   }
-  var ticks = 0, readyTicks = 0, reloadTicks = 0, sent = false, selected = false, asked = false;
+  var ticks = 0, readyTicks = 0, reloadTicks = 0, sent = false, selectedAt = 0, asked = false;
   var timer = window.__zfjwPlanTimer = setInterval(function () {
     if (sent) return clearInterval(timer);
     ticks++;
@@ -35,20 +36,22 @@
     var coursePanel = document.getElementById('messages');
     var courseTabIsActive = coursePanel && /(^|\s)active(\s|$)/.test(coursePanel.className);
     var selectedPlanId = null;
+    var onlyPlan = false;
     if ($ && $.fn && $.fn.jqGrid) {
       var planGrid = document.getElementById('tabGrid');
       if (planGrid?.grid?.hDiv && !planGrid.grid.hDiv.loading) {
         var planQuery = $(planGrid);
         var plans = Array.from(planGrid.querySelectorAll('tr.jqgrow'));
         var activePlan = currentPlan(planQuery, plans);
-        selectedPlanId = sourceId(planQuery, activePlan);
-        if (!courseTabIsActive && !selected) {
-          var total = Number(planQuery.jqGrid('getGridParam', 'records')) || 0;
-          var matches = requestedPlanId
-            ? plans.filter(function (row) { return sourceId(planQuery, row) === requestedPlanId; })
-            : (total === 1 ? plans : []);
+        var total = Number(planQuery.jqGrid('getGridParam', 'records'));
+        onlyPlan = total === 1 && Number(planQuery.jqGrid('getGridParam', 'lastpage')) === 1 && plans.length === 1;
+        selectedPlanId = sourceId(planQuery, onlyPlan ? plans[0] : activePlan);
+        if (!courseTabIsActive && !selectedAt && total > 0 && plans.length > 0) {
+          var matches = onlyPlan ? plans : plans.filter(function (row) {
+            return requestedPlanId && sourceId(planQuery, row) === requestedPlanId;
+          });
           if (matches.length === 1) {
-            selected = true;
+            selectedAt = ticks;
             if (activePlan !== matches[0]) {
               var checkbox = matches[0].querySelector('input[type=checkbox]');
               if (checkbox && !checkbox.checked) checkbox.click();
@@ -62,7 +65,7 @@
         }
       }
     }
-    if (selected && !courseTabIsActive && ticks > 12 && !asked) {
+    if (selectedAt && !courseTabIsActive && ticks - selectedAt > 12 && !asked) {
       asked = true;
       report({status:'action', message:'请打开教学计划的“课程信息”'});
     }
@@ -70,7 +73,7 @@
       if (ticks > 600) { clearInterval(timer); report({status:'error', message:'请选定教学计划并打开“课程信息”页'}); }
       return;
     }
-    if (requestedPlanId && selectedPlanId !== requestedPlanId) {
+    if (requestedPlanId && !onlyPlan && selectedPlanId !== requestedPlanId) {
       clearInterval(timer);
       report({status:'action', message:'请重新选择教学计划'});
       return;
@@ -141,7 +144,7 @@
     var info = document.body.innerText || '';
     var program = (info.match(/年级：([^\s]+)\s*专业：([^\s]+)/) || []);
     sent = true; clearInterval(timer);
-    report({status:'ok', courses:result, planId:selectedPlanId,
+    report({status:'ok', courses:result, planId:selectedPlanId, onlyPlan:onlyPlan,
       programName: program.length ? program[1] + program[2] : '', graduationCredits:''});
   }, 500);
 })();
