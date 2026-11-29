@@ -13,25 +13,33 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -41,8 +49,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -98,8 +111,6 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         private set
     var selectedTerm by mutableStateOf<String?>(null)
     var selectedWeek by mutableStateOf<Int?>(null)
-    var scheduleExamTab by mutableStateOf(false)
-    var academicTargetTab by mutableStateOf(false)
     var backgroundSync by mutableStateOf(BackgroundSyncState())
         private set
     var pendingSync by mutableStateOf<PendingSyncReview?>(null)
@@ -295,13 +306,13 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
 
 internal enum class Destination(val title: String, val icon: ImageVector? = null, val selectedIcon: ImageVector? = null) {
     Home("首页", Icons.Outlined.Home, Icons.Rounded.Home),
-    Schedule("日程", Icons.Outlined.CalendarMonth, Icons.Rounded.DateRange),
-    Academic("学业", Icons.Outlined.School, Icons.Rounded.School),
-    Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
-    Timetable("课表"),
+    Timetable("课表", Icons.Outlined.CalendarMonth, Icons.Rounded.DateRange),
+    Grades("成绩", Icons.Outlined.School, Icons.Rounded.School),
+    Settings("设置"),
     Exams("考表"),
-    ManageGrades("数据管理"),
-    ManagePlan("数据管理"),
+    TargetAnalysis("目标分析"),
+    ManageGrades("成绩管理"),
+    ManagePlan("教学计划管理"),
     Backup("数据与备份"),
     CaptureGrades("成绩采集"),
     CapturePlan("采集教学计划"),
@@ -314,6 +325,8 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
 
 internal val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error("缺少消息提示组件") }
 internal val LocalBusy = staticCompositionLocalOf { false }
+internal val LocalDockSpacing = staticCompositionLocalOf { 0.dp }
+internal val LocalRootActions = staticCompositionLocalOf<@Composable RowScope.() -> Unit> { {} }
 
 @Composable
 private fun ToolkitApp(model: ToolkitModel) {
@@ -337,20 +350,8 @@ private fun ToolkitApp(model: ToolkitModel) {
     val open: (Destination) -> Unit = { destination ->
         if (destination in listOf(Destination.CaptureGrades, Destination.CapturePlan, Destination.CaptureTimetable,
                 Destination.CaptureExams, Destination.Sync, Destination.SyncLogin)) model.cancelBackgroundSync()
-        nav.navigate(destination.name) { launchSingleTop = true }
-    }
-    val openFromHome: (Destination) -> Unit = { destination ->
-        when (destination) {
-            Destination.Timetable, Destination.Exams -> {
-                model.scheduleExamTab = destination == Destination.Exams
-                openTab(Destination.Schedule)
-            }
-            Destination.Academic -> {
-                model.academicTargetTab = false
-                openTab(Destination.Academic)
-            }
-            else -> open(destination)
-        }
+        if (destination.name in tabRoutes) openTab(destination)
+        else nav.navigate(destination.name) { launchSingleTop = true }
     }
     val back: () -> Unit = { nav.popBackStack() }
 
@@ -359,25 +360,38 @@ private fun ToolkitApp(model: ToolkitModel) {
     }
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalBusy provides model.busy) {
         Surface(Modifier.fillMaxSize()) {
-            val layout = if (data != null && route in tabRoutes) {
-                NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
-            } else NavigationSuiteType.None
-            NavigationSuiteScaffold(
-                layoutType = layout,
-                navigationSuiteItems = {
-                    for (destination in tabs) {
-                        val selected = route == destination.name
-                        item(
-                            selected = selected,
-                            enabled = !model.busy,
-                            onClick = { openTab(destination) },
-                            icon = { Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), contentDescription = null) },
-                            label = { Text(destination.title) },
-                        )
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val wide = maxWidth >= 840.dp
+                val root = data != null && route in tabRoutes
+                val settings: @Composable () -> Unit = {
+                    IconButton(onClick = { open(Destination.Settings) }, enabled = !model.busy) {
+                        Icon(Icons.Rounded.Settings, "设置")
                     }
-                },
-            ) {
-                Box {
+                }
+                val renderRoot: @Composable (Boolean, @Composable () -> Unit) -> Unit = { compactSync, content ->
+                    val actions: @Composable RowScope.() -> Unit = {
+                        if (!wide) {
+                            SyncStatusButton(model, compact = compactSync, show = showSync)
+                            settings()
+                        }
+                    }
+                    CompositionLocalProvider(LocalDockSpacing provides if (wide) 0.dp else 76.dp,
+                        LocalRootActions provides actions, content = content)
+                }
+                Row(Modifier.fillMaxSize()) {
+                    if (root && wide) NavigationRail {
+                        for (destination in tabs) {
+                            val selected = route == destination.name
+                            NavigationRailItem(selected, { openTab(destination) },
+                                icon = { Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), null) },
+                                modifier = Modifier.semantics { contentDescription = destination.title },
+                                enabled = !model.busy, label = { Text(destination.title) })
+                        }
+                        Spacer(Modifier.weight(1f))
+                        SyncStatusButton(model, compact = true, show = showSync)
+                        settings()
+                    }
+                    Box(Modifier.weight(1f).fillMaxSize()) {
                     NavHost(
                         nav,
                         startDestination = Destination.Home.name,
@@ -397,13 +411,19 @@ private fun ToolkitApp(model: ToolkitModel) {
                                 ToolkitScreen(homeDateTitle(LocalDate.now(campusZone))) { padding ->
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
-                            } else HomeScreen(data, model, openFromHome, showSync)
+                            } else renderRoot(false) { HomeScreen(data, model, open) }
                         }
-                        composable(Destination.Academic.name) { data?.let { AcademicScreen(it, model, open, showSync) } }
-                        composable(Destination.Schedule.name) { data?.let { ScheduleScreen(it, model, open, showSync) } }
-                        composable(Destination.Timetable.name) { data?.let { TimetableScreen(it, model, open, showSync, back) } }
-                        composable(Destination.Exams.name) { data?.let { ExamsScreen(it, model, open, showSync, back) } }
-                        composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open) } }
+                        composable(Destination.Grades.name) { data?.let { renderRoot(true) { AcademicScreen(it, open) } } }
+                        composable(Destination.Timetable.name) { data?.let { renderRoot(true) { TimetableScreen(it, model, open) } } }
+                        composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
+                        composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open, back) } }
+                        composable(Destination.TargetAnalysis.name) { data?.let { details ->
+                            ToolkitScreen("目标分析", back, actions = {
+                                IconButton(onClick = { open(Destination.ManagePlan) }) {
+                                    Icon(Icons.Outlined.School, "教学计划管理")
+                                }
+                            }) { padding -> TargetScreen(details, open, padding) }
+                        } }
                         composable(Destination.ManageGrades.name) { data?.let { ManagementScreen(it, model, false, back) } }
                         composable(Destination.ManagePlan.name) { data?.let { ManagementScreen(it, model, true, back) } }
                         composable(Destination.Backup.name) { data?.let { BackupScreen(it, model, back) } }
@@ -415,11 +435,22 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
                         composable(Destination.SyncReview.name) { PendingCaptureReviewScreen(model, open, back) }
                     }
-                    BackHandler(enabled = model.busy) {}
-                    if (syncSheet) SyncStatusSheet(model, { syncSheet = false }) { destination ->
-                        syncSheet = false
-                        if (destination == Destination.Settings) openTab(destination) else open(destination)
                     }
+                }
+                if (root && !wide) {
+                    val surface = MaterialTheme.colorScheme.surface
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(94.dp)
+                        .background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.2f to surface, 1f to surface)))
+                    FloatingNavPill(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) {
+                        for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
+                            openTab(destination)
+                        }
+                    }
+                }
+                BackHandler(enabled = model.busy) {}
+                if (syncSheet) SyncStatusSheet(model, { syncSheet = false }) { destination ->
+                    syncSheet = false
+                    open(destination)
                 }
             }
         }

@@ -107,7 +107,7 @@ class HomeAndTimetableTest {
                 compose.onNodeWithTag("首页内容").performScrollToNode(hasText("总 GPA"))
                 compose.onNodeWithText("总 GPA").performScrollTo().assertIsDisplayed()
                 captureReviewScreen("home-gpa")
-                compose.onNode(hasText("日程") and hasClickAction()).performClick()
+                compose.onNodeWithContentDescription("课表").performClick()
                 waitFor("节次")
                 val titleLayout = mutableListOf<TextLayoutResult>()
                 compose.onNodeWithText(termLabel).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {

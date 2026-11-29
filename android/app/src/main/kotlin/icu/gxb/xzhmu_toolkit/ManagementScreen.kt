@@ -53,8 +53,7 @@ private enum class ManagementFilter(val label: String) {
 }
 
 @Composable
-internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, startWithPlan: Boolean, back: () -> Unit) {
-    var plan by rememberSaveable { mutableStateOf(startWithPlan) }
+internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, plan: Boolean, back: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ManagementFilter.All) }
     var gradeEditor by remember { mutableStateOf<GradeRow?>(null) }
@@ -76,7 +75,7 @@ internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, startWithP
     }
     val term = query.trim()
     val busy = LocalBusy.current
-    ToolkitScreen("数据管理", back, floatingActionButton = {
+    ToolkitScreen(if (plan) "教学计划管理" else "成绩管理", back, floatingActionButton = {
         val label = if (plan) "新增计划课程" else "新增成绩"
         ExtendedFloatingActionButton(
             text = { Text(label) },
@@ -91,13 +90,6 @@ internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, startWithP
         )
     }) { padding ->
         Content(padding, bottomSpacing = 96.dp, modifier = Modifier.testTag("数据管理内容")) {
-            item {
-                ChoiceBar(listOf("成绩记录", "教学计划"), if (plan) 1 else 0) {
-                    plan = it == 1
-                    query = ""
-                    filter = ManagementFilter.All
-                }
-            }
             if (plan) item { FilledTonalButton(onClick = { planInfo = true }, enabled = !busy) { Text("编辑计划信息") } }
             item { InputField("搜索课程", query, { query = it }) }
             item {

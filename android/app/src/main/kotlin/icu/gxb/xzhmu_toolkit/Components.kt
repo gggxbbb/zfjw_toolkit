@@ -9,6 +9,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +32,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -51,9 +56,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,9 +71,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -96,6 +101,7 @@ internal fun ToolkitScreen(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy = LocalBusy.current
+    val rootActions = LocalRootActions.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val heading: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,7 +120,10 @@ internal fun ToolkitScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Column {
-                TopAppBar(heading, navigationIcon = navigation, actions = actions, scrollBehavior = scroll)
+                TopAppBar(heading, navigationIcon = navigation, actions = {
+                    actions()
+                    rootActions()
+                }, scrollBehavior = scroll)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在处理数据" })
             }
         },
@@ -132,10 +141,13 @@ internal fun Content(
     modifier: Modifier = Modifier,
     items: LazyListScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+    val dockSpacing = LocalDockSpacing.current
+    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(bottom = dockSpacing),
+        contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = modifier.widthIn(max = maxWidth).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomSpacing),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp,
+                bottom = (bottomSpacing - dockSpacing).coerceAtLeast(if (dockSpacing > 0.dp) 18.dp else 0.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = items,
         )
@@ -167,16 +179,28 @@ internal fun DetailValue(label: String, value: String) {
 }
 
 @Composable
-internal fun ChoiceBar(choices: List<String>, selected: Int, select: (Int) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        choices.forEachIndexed { index, label ->
-            SegmentedButton(
-                selected = selected == index,
-                onClick = { select(index) },
-                shape = SegmentedButtonDefaults.itemShape(index, choices.size),
-                label = { Text(label) },
-            )
-        }
+internal fun FloatingNavPill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier.testTag("悬浮导航"), CircleShape,
+        color = if (isSystemInDarkTheme()) colors.surfaceContainerHigh else colors.surfaceContainerLowest,
+        shadowElevation = 4.dp, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f))) {
+        Row(Modifier.height(54.dp).padding(horizontal = 4.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+@Composable
+internal fun FloatingNavItem(destination: Destination, selected: Boolean, enabled: Boolean, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.height(48.dp).clip(CircleShape)
+        .background(if (selected) colors.primaryContainer else Color.Transparent)
+        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = open)
+        .semantics { contentDescription = destination.title }
+        .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+        Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), null, Modifier.size(18.dp), tint)
+        Text(destination.title, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
     }
 }
 

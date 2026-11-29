@@ -45,23 +45,22 @@ class AcademicScreenTest {
                         listOf(PlannedCourse("MED03", "医学统计学", 4.0, "2025", "1", "是"))).toJson())
                 }
                 reload()
-                compose.onNode(hasText("学业") and hasClickAction()).performClick()
+                compose.onNodeWithContentDescription("成绩").performClick()
                 waitFor("总 GPA")
                 captureReviewScreen("polish-grades")
                 val chart = "按学期排列的 GPA 趋势图，目标 3.00"
                 compose.onNodeWithTag("成绩内容").performScrollToIndex(3)
-                compose.onNodeWithText("目标分析").assertIsNotDisplayed()
                 compose.onNodeWithTag("成绩内容").performScrollToNode(hasContentDescription(chart))
                 compose.onNodeWithContentDescription(chart).performScrollTo().assertIsDisplayed()
                 captureReviewScreen("polish-trend")
                 scroll("成绩内容", "25春 · 0.00 GPA")
                 compose.onNodeWithText("25春 · 0.00 GPA").assertExists()
-                scroll("成绩内容", "学位课程")
-                compose.onNodeWithText("学位课程").performClick().assertIsSelected()
+                scroll("成绩内容", "仅看学位课")
+                compose.onNodeWithText("仅看学位课").performClick().assertIsSelected()
                 compose.onNodeWithTag("成绩内容").performScrollToNode(hasContentDescription(chart))
                 compose.onNodeWithContentDescription(chart).performScrollTo().assertIsDisplayed()
-                scroll("成绩内容", "全部课程")
-                compose.onNodeWithText("全部课程").performClick()
+                scroll("成绩内容", "仅看学位课")
+                compose.onNodeWithText("仅看学位课").performClick()
                 scroll("成绩内容", "单科成绩明细")
                 scroll("成绩内容", "搜索课程名称或编号")
                 compose.onNodeWithText("搜索课程名称或编号").performTextInput("MED02")
@@ -71,8 +70,7 @@ class AcademicScreenTest {
                 compose.onNodeWithText("临床技能").performClick()
                 compose.onNodeWithText("去数据管理编辑").assertIsDisplayed()
                 compose.onNodeWithContentDescription("关闭成绩记录").performClick()
-                compose.onNodeWithTag("成绩内容").performScrollToIndex(0)
-                compose.onNodeWithText("目标分析").performClick()
+                compose.onNodeWithContentDescription("目标分析").performClick()
                 val predictions = listOf(0.5 to "已达成", 3.0 to "稳步可达", 4.0 to "需要冲刺", 4.5 to "超出 5.00 上限")
                 for ((target, message) in predictions) {
                     runBlocking { store.setSetting(Goal.TotalTarget.key, target) }
@@ -91,17 +89,11 @@ class AcademicScreenTest {
                 val score = "医学统计学的模拟分数 95"
                 compose.onNodeWithTag("目标分析内容").performScrollToNode(hasContentDescription(score))
                 compose.onNodeWithContentDescription(score).performScrollTo().performClick().assertIsSelected()
-                compose.onNodeWithText("成绩").assertIsNotDisplayed()
-                compose.onNodeWithTag("目标分析内容").performScrollToIndex(0)
-                compose.onNodeWithText("成绩").performClick()
+                compose.onNodeWithContentDescription("返回").performClick()
                 scroll("成绩内容", "搜索课程名称或编号")
                 compose.onNodeWithText("MED02").assertIsDisplayed()
                 scroll("成绩内容", "不及格")
                 compose.onNodeWithText("不及格").assertIsSelected()
-                compose.onNodeWithTag("成绩内容").performScrollToIndex(0)
-                compose.onNodeWithText("目标分析").performClick()
-                compose.onNodeWithTag("目标分析内容").performScrollToNode(hasContentDescription(score))
-                compose.onNodeWithContentDescription(score).performScrollTo().assertIsDisplayed().assertIsSelected()
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }

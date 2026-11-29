@@ -73,7 +73,7 @@ private data class CampusClass(val date: LocalDate, val session: ClassSession) {
 }
 
 @Composable
-internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
+internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
     val now by produceState(LocalDateTime.now(campusZone)) {
         while (true) {
             delay(15_000)
@@ -129,8 +129,19 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
             }
         }
     }
-    val overview: @Composable (Boolean) -> Unit = { showExam ->
-        if (showExam && nextExam != null) NextExam(nextExam, today, priorityExam) { open(Destination.Exams) }
+    val examEntry: @Composable () -> Unit = {
+        if (nextExam != null) NextExam(nextExam, today, priorityExam) { open(Destination.Exams) }
+        else ToolkitCard(onClick = { open(Destination.Exams) },
+            modifier = Modifier.semantics { contentDescription = "查看完整考表" }) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconLine(Icons.Rounded.CalendarMonth, "考表", Modifier.weight(1f))
+                Text(if (data.exams.isEmpty()) "去同步" else "查看全部", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+    val overview: @Composable () -> Unit = {
+        examEntry()
         if (courseChanges.isNotEmpty()) {
             ToolkitCard {
                 Text("未来七天的课表变动", style = MaterialTheme.typography.titleMedium)
@@ -147,10 +158,10 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
         data.stats?.let { stats ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeGpaTile("总 GPA", stats.all.gpa, data.goals.getValue(Goal.TotalTarget), Modifier.weight(1f)) {
-                    open(Destination.Academic)
+                    open(Destination.Grades)
                 }
                 HomeGpaTile("学位 GPA", stats.degree.gpa, data.goals.getValue(Goal.DegreeTarget), Modifier.weight(1f)) {
-                    open(Destination.Academic)
+                    open(Destination.Grades)
                 }
             }
             if (stats.failing.isNotEmpty()) StatusPill("${stats.failing.size} 门课程未通过", Meaning.Danger)
@@ -159,7 +170,6 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     ToolkitScreen(
         title = homeDateTitle(today),
         titleBadge = { term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) } },
-        actions = { SyncStatusButton(model, show = showSync) },
     ) { padding ->
         BoxWithConstraints {
             val wide = maxWidth >= 840.dp
@@ -173,16 +183,17 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
                         preview = { Text("离线课表 · 考表倒计时 · 绩点分析", style = MaterialTheme.typography.labelMedium) }) {
                         Button(onClick = { open(Destination.Sync) }, modifier = Modifier.fillMaxWidth()) { Text("同步教务数据") }
                     }
-                } else {
-                    if (priorityExam) item { NextExam(checkNotNull(nextExam), today, true) { open(Destination.Exams) } }
+                }
+                if (!hasSchoolData) item { examEntry() }
+                else {
                     if (wide) item {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { focus() }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { overview(!priorityExam) }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { overview() }
                         }
                     } else {
                         item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { focus() } }
-                        item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { overview(!priorityExam) } }
+                        item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { overview() } }
                     }
                 }
             }
@@ -254,7 +265,7 @@ private fun NextExam(exam: Exam, today: LocalDate, priority: Boolean, open: () -
     val start = checkNotNull(exam.start)
     val days = ChronoUnit.DAYS.between(today, start.toLocalDate()).coerceAtLeast(0)
     val tone = if (days == 0L) Meaning.Danger else if (priority) Meaning.Warning else Meaning.Info
-    ToolkitCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看考表" }) {
+    ToolkitCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看完整考表" }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("最近一场考试", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             StatusPill(examCountdown(days), tone)
@@ -281,26 +292,10 @@ private fun HomeGpaTile(label: String, gpa: Double?, target: Double, modifier: M
 }
 
 @Composable
-internal fun ScheduleScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
-    val exam = model.scheduleExamTab
-    val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    val choices: @Composable () -> Unit = {
-        ChoiceBar(listOf("课表", "考表"), if (exam) 1 else 0) { model.scheduleExamTab = it == 1 }
-    }
-    state.SaveableStateProvider(exam) {
-        if (exam) ExamsScreen(data, model, open, showSync, switchSchedule = choices)
-        else TimetableScreen(data, model, open, showSync, switchSchedule = choices)
-    }
-}
-
-@Composable
 internal fun ExamsScreen(
     data: ToolkitData,
-    model: ToolkitModel,
     open: (Destination) -> Unit,
-    showSync: () -> Unit,
-    back: (() -> Unit)? = null,
-    switchSchedule: @Composable () -> Unit = {},
+    back: () -> Unit,
 ) {
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
     var pick by rememberSaveable { mutableStateOf(false) }
@@ -318,10 +313,9 @@ internal fun ExamsScreen(
     val past = exams.filter { it.end?.let { end -> end <= now } == true }
     val pending = exams.filter { it.start == null }
     ToolkitScreen("考表", back, actions = {
-        SyncStatusButton(model, compact = true, show = showSync)
+        IconButton(onClick = { open(Destination.CaptureExams) }) { Icon(Icons.Rounded.Sync, "同步考表") }
     }) { padding ->
         Content(padding, modifier = Modifier.testTag("考表内容")) {
-            item { switchSchedule() }
             if (schedule == null) item {
                 EmptyStateCard("暂无考表", "同步后可查看考试时间与地点。", Icons.Rounded.CalendarMonth) {
                     Button(onClick = { open(Destination.CaptureExams) }) { Text("同步考表") }

@@ -38,7 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,29 +47,21 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
-    val target = model.academicTargetTab
-    val state = rememberSaveableStateHolder()
-    val switchAcademic: @Composable () -> Unit = {
-        ChoiceBar(listOf("成绩", "目标分析"), if (target) 1 else 0) { model.academicTargetTab = it == 1 }
-    }
-    ToolkitScreen("学业", actions = {
-        SyncStatusButton(model, compact = true, show = showSync)
-        IconButton(onClick = { open(if (target) Destination.ManagePlan else Destination.ManageGrades) }) {
-            Icon(Icons.Rounded.Storage, "数据管理")
+internal fun AcademicScreen(data: ToolkitData, open: (Destination) -> Unit) {
+    ToolkitScreen("成绩", actions = {
+        IconButton(onClick = { open(Destination.TargetAnalysis) }) {
+            Icon(Icons.Rounded.Assessment, "目标分析")
         }
-    }) { padding ->
-        state.SaveableStateProvider(target) {
-            if (target) TargetScreen(data, open, padding, switchAcademic)
-            else GradesScreen(data, open, padding, switchAcademic)
+        IconButton(onClick = { open(Destination.ManageGrades) }) {
+            Icon(Icons.Rounded.Storage, "成绩管理")
         }
-    }
+    }) { padding -> GradesScreen(data, open, padding) }
 }
 private enum class GradeFilter(val label: String) { All("全部"), Degree("学位课"), Failing("不及格") }
 
 @Composable
 private fun GradesScreen(
-    data: ToolkitData, open: (Destination) -> Unit, padding: PaddingValues, switchAcademic: @Composable () -> Unit,
+    data: ToolkitData, open: (Destination) -> Unit, padding: PaddingValues,
 ) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -89,7 +80,6 @@ private fun GradesScreen(
         }.sortedByDescending(CourseRecord::semesterOrder).groupBy(CourseRecord::semester)
     }
     Content(padding, modifier = Modifier.testTag("成绩内容")) {
-        item { switchAcademic() }
         if (stats == null) {
             item {
                 EmptyStateCard("暂无成绩", "采集成绩后可查看绩点、学分和学期趋势。", Icons.Rounded.Assessment) {
@@ -99,7 +89,7 @@ private fun GradesScreen(
         } else {
             item { GpaHero(stats, data.goals) }
             item { GradeOverview(stats, data.gradeHistory.firstOrNull()) }
-            item { ChoiceBar(listOf("全部课程", "学位课程"), if (degreeOnly) 1 else 0) { degreeOnly = it == 1 } }
+            item { FilterChip(degreeOnly, { degreeOnly = !degreeOnly }, label = { Text("仅看学位课") }) }
             item {
                 ToolkitCard {
                     Heading("学期 GPA 趋势")

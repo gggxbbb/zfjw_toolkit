@@ -90,9 +90,6 @@ internal fun TimetableScreen(
     data: ToolkitData,
     model: ToolkitModel,
     open: (Destination) -> Unit,
-    showSync: () -> Unit,
-    back: (() -> Unit)? = null,
-    switchSchedule: @Composable () -> Unit = {},
 ) {
     val term = data.terms.firstOrNull { it.id == model.selectedTerm } ?: data.terms.firstOrNull()
     var chooseTerm by rememberSaveable { mutableStateOf(false) }
@@ -149,14 +146,12 @@ internal fun TimetableScreen(
             else -> term?.label ?: "课表"
         },
         titleOverflow = TextOverflow.MiddleEllipsis,
-        back = if (history) closeHistory else back,
+        back = if (history) closeHistory else null,
         actions = {
-            if (!history && term == null) SyncStatusButton(model, compact = true, show = showSync)
             if (!history && term != null) {
                 IconButton(onClick = { forcedDays = if (days == 5) 7 else 5 }) {
                     Icon(Icons.Rounded.CalendarViewWeek, "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图")
                 }
-                SyncStatusButton(model, compact = true, show = showSync)
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "更多课表操作") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -176,7 +171,6 @@ internal fun TimetableScreen(
             LoadState(padding, loadError) { retry++ }
         } else {
             Content(padding, maxWidth = 1120.dp) {
-                if (!history) item { switchSchedule() }
                 when {
                     term == null -> item {
                         EmptyStateCard("暂无课表", "同步后可离线查看每周课次。", Icons.Rounded.CalendarViewWeek) {

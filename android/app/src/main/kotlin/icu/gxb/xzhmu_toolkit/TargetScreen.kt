@@ -41,7 +41,7 @@ private data class SimulationCourse(val key: String, val label: String, val scor
 
 @Composable
 internal fun TargetScreen(
-    data: ToolkitData, open: (Destination) -> Unit, padding: PaddingValues, switchAcademic: @Composable () -> Unit,
+    data: ToolkitData, open: (Destination) -> Unit, padding: PaddingValues,
 ) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var remainingGpa by rememberSaveable { mutableFloatStateOf(3f) }
@@ -67,7 +67,6 @@ internal fun TargetScreen(
     val active = remember(catalog, scores) { catalog.filter { it.key in scores } }
     val remaining = remember(catalog, scores) { catalog.filterNot { it.key in scores } }
     Content(padding, modifier = Modifier.testTag("目标分析内容")) {
-        item { switchAcademic() }
         item { PlanSummary(plan, stats?.all?.totalCredits ?: 0.0) }
         if (stats == null) {
             item {
@@ -76,7 +75,7 @@ internal fun TargetScreen(
                 }
             }
         } else {
-            item { ChoiceBar(listOf("全部课程", "学位课程"), if (degreeOnly) 1 else 0) { degreeOnly = it == 1 } }
+            item { FilterChip(degreeOnly, { degreeOnly = !degreeOnly }, label = { Text("仅看学位课") }) }
             if (plan != null) item {
                 val analysis = remember(stats, plan, target, degreeOnly) { analyzeTarget(stats, plan, target, degreeOnly) }
                 val minimumAnalysis = remember(stats, plan, minimum, degreeOnly) { analyzeTarget(stats, plan, minimum, degreeOnly) }

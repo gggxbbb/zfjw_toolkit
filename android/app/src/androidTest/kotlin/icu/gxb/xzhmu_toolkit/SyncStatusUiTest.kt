@@ -77,7 +77,7 @@ class SyncStatusUiTest {
         captureReviewScreen("sync-pending-home")
         compose.onNodeWithText("稍后").performClick()
         compose.onNodeWithText("检测到教务数据更新").assertDoesNotExist()
-        compose.onNode(hasText("日程") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("课表").performClick()
         compose.onNodeWithContentDescription(indicator).assertIsDisplayed()
         captureReviewScreen("sync-compact")
         compose.onNodeWithContentDescription(indicator).performClick()

@@ -61,11 +61,11 @@ import java.nio.ByteBuffer
 import java.time.LocalDate
 
 @Composable
-internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
+internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, back: () -> Unit) {
     var editGoals by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val busy = LocalBusy.current
-    ToolkitScreen("设置") { padding ->
+    ToolkitScreen("设置", back) { padding ->
         Content(padding, modifier = Modifier.testTag("设置内容")) {
             item {
                 SettingsGroup("外观与显示") {

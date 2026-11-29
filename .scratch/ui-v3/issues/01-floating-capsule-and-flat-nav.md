@@ -25,8 +25,13 @@
 
 ## 验收清单
 
-- [ ] 窄屏手机底部显示 `52–54.dp` 居中悬浮 3-Tab 胶囊，无 80dp 通栏底栏；宽屏自动切换左侧 `NavigationRail`（底部含同步与设置）。
-- [ ] 全应用一级页面顶栏右侧均可打开 `SyncStatusSheet` 与 `SettingsScreen`（二级页含返回键且隐藏悬浮胶囊）。
-- [ ] `ScheduleScreen` 与 `ManagementScreen` 的 `ChoiceBar` 均已移除；首页在有/无待考科目时均可直达独立 `ExamsScreen`。
-- [ ] 底部滚动与系统手势条安全内边距正常，悬浮胶囊不遮挡最后一行卡片或按钮。
-- [ ] `./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过，更新后的 UI 导航/次级页面/同步状态测试在模拟器通过。
+- [x] 窄屏手机底部显示 `52–54.dp` 居中悬浮 3-Tab 胶囊，无 80dp 通栏底栏；宽屏自动切换左侧 `NavigationRail`（底部含同步与设置）。
+- [x] 全应用一级页面顶栏右侧均可打开 `SyncStatusSheet` 与 `SettingsScreen`（二级页含返回键且隐藏悬浮胶囊）。
+- [x] `ScheduleScreen` 与 `ManagementScreen` 的 `ChoiceBar` 均已移除；首页在有/无待考科目时均可直达独立 `ExamsScreen`。
+- [x] 底部滚动与系统手势条安全内边距正常，悬浮胶囊不遮挡最后一行卡片或按钮。
+- [x] `./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过，更新后的 UI 导航/次级页面/同步状态测试在模拟器通过。
+
+## Comments
+
+- 首页、课表和成绩使用 54 dp 悬浮胶囊或宽屏侧栏。考表、设置和两类数据管理使用独立页面。目标分析在成绩顶栏保留过渡入口，成绩范围使用筛选胶囊。
+- `gradlew.bat testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过。在 `emulator-5554` 验证导航、次级页面、同步状态以及成绩筛选。调整内容安全区后，窄屏 2 项与宽屏 2 项复验通过，渐隐微调后复验首页和课表通过。
