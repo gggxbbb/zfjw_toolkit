@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -26,9 +28,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
@@ -91,7 +95,7 @@ internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, plan: Bool
     }) { padding ->
         Content(padding, bottomSpacing = 96.dp, modifier = Modifier.testTag("数据管理内容")) {
             if (plan) item { FilledTonalButton(onClick = { planInfo = true }, enabled = !busy) { Text("编辑计划信息") } }
-            item { InputField("搜索课程", query, { query = it }) }
+            item { InputField("搜索课程", query, { query = it }, leadingIcon = Icons.Rounded.Search, imeAction = ImeAction.Search) }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (choice in ManagementFilter.entries) {
@@ -381,9 +385,13 @@ private fun PlanInfoEditor(data: ToolkitData, dismiss: () -> Unit, save: (PlanOv
 
 @Composable
 private fun DegreeSwitch(checked: Boolean, change: (Boolean) -> Unit) {
-    ListItem(headlineContent = { Text("学位课程") }, trailingContent = {
-        Switch(checked, change, modifier = Modifier.semantics { contentDescription = "标记为学位课程" })
-    })
+    ListItem(
+        headlineContent = { Text("学位课程") },
+        trailingContent = {
+            Switch(checked, change, modifier = Modifier.semantics { contentDescription = "标记为学位课程" })
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
 }
 
 @Composable

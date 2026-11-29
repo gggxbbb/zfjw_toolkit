@@ -60,7 +60,7 @@ class SyncStatusUiTest {
         captureReviewScreen("sync-center")
         compose.onNodeWithText("自动同步设置").performClick()
         scrollSettings("自动同步间隔")
-        val interval = compose.onNodeWithContentDescription("自动同步间隔")
+        val interval = compose.onNodeWithText("自动同步间隔")
         interval.assertIsNotEnabled()
         compose.onNodeWithContentDescription("启动时自动静默同步").performScrollTo().performClick()
         compose.waitUntil(5000) { runBlocking { store.load().syncPreferences.autoOnLaunch } }

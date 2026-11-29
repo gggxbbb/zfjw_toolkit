@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -168,11 +169,25 @@ internal fun TimetableScreen(
         back = if (history) closeHistory else null,
         actions = {
             if (!history && term != null) {
-                IconButton(
+                val colors = MaterialTheme.colorScheme
+                Surface(
                     onClick = { model.setting(showTimetableWeekendsFlag, !data.showTimetableWeekends) },
                     enabled = !model.busy,
+                    shape = CircleShape,
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    modifier = Modifier.padding(end = 4.dp).semantics {
+                        contentDescription = "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图"
+                    },
                 ) {
-                    Icon(Icons.Rounded.CalendarViewWeek, "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图")
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.CalendarViewWeek, null, Modifier.size(16.dp))
+                        Text("${days}天", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                    }
                 }
             }
         },
@@ -327,12 +342,14 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
             Text("${today.monthValue}月${today.dayOfMonth}日 ${weekdays[today.dayOfWeek.value - 1]} · ${term.shortLabel()}",
                 Modifier.weight(1f, fill = false).padding(vertical = 2.dp), style = captionStyle,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (actualWeek in 1..term.weeks) {
-                val resetSlot = if (week == actualWeek) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
-                    .clip(CircleShape).background(colors.secondaryContainer).clickable(role = Role.Button, onClick = reset)
-                    .semantics { contentDescription = "回本周" }
-                Text("回本周", resetSlot.padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1)
+            if (actualWeek in 1..term.weeks && week != actualWeek) {
+                Text(
+                    "回本周",
+                    Modifier.clip(CircleShape).background(colors.secondaryContainer).clickable(role = Role.Button, onClick = reset)
+                        .semantics { contentDescription = "回本周" }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1,
+                )
             }
         }
     }
@@ -435,8 +452,10 @@ private fun WeekGrid(
         if (position == 5f || position == 10f) rowOffset - periodGap / 2 else rowOffset
     } else null
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val trackWidth = 34.dp
+        val trackWidth = 36.dp
         val dayWidth = (maxWidth - trackWidth) / days
+        val gridLineColor = scheme.outlineVariant.copy(alpha = 0.22f)
+        val breakLineColor = scheme.outlineVariant.copy(alpha = 0.48f)
         Row {
             Column(Modifier.width(trackWidth)) {
                 Box(Modifier.height(weekHeaderHeight), contentAlignment = Alignment.CenterStart) {
@@ -448,8 +467,8 @@ private fun WeekGrid(
                         "第 $period 节，${periodTime(period)} 至 ${periodTime(period, true)}" }, verticalArrangement = Arrangement.Center) {
                         Text("$period", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         val timeStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum")
-                        Text(periodTime(period), style = timeStyle, color = scheme.onSurfaceVariant)
-                        Text(periodTime(period, true), style = timeStyle, color = scheme.onSurfaceVariant)
+                        Text(periodTime(period), style = timeStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        Text(periodTime(period, true), style = timeStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -459,14 +478,32 @@ private fun WeekGrid(
                 Column(Modifier.width(dayWidth)) {
                     Column(Modifier.height(weekHeaderHeight).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(weekdays[day].takeLast(1), style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            weekdays[day].takeLast(1),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (today) scheme.primary else scheme.onSurface,
+                            fontWeight = if (today) FontWeight.SemiBold else FontWeight.Medium,
+                        )
                         Surface(shape = CircleShape, color = if (today) scheme.primary else Color.Transparent,
                             contentColor = if (today) scheme.onPrimary else scheme.onSurfaceVariant) {
                             Text("${date.monthValue}/${date.dayOfMonth}", Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    Box(Modifier.height(top(count) + rowHeight).fillMaxWidth()) {
+                    Box(Modifier.height(top(count) + rowHeight).fillMaxWidth().drawBehind {
+                        val thinStroke = 0.5.dp.toPx()
+                        val breakStroke = 1.dp.toPx()
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                        for (period in 1 until count) {
+                            if (period == 5 || period == 10) {
+                                val breakY = (top(period) + rowHeight + periodGap / 2).toPx()
+                                drawLine(breakLineColor, Offset(0f, breakY), Offset(size.width, breakY), strokeWidth = breakStroke, pathEffect = dash)
+                            } else {
+                                val lineY = (top(period) + rowHeight).toPx()
+                                drawLine(gridLineColor, Offset(0f, lineY), Offset(size.width, lineY), strokeWidth = thinStroke)
+                            }
+                        }
+                    }) {
                         for (candidate in other.filter { it.session.day == day + 1 }) {
                             val row = candidate.session
                             CourseBlock(row, muted, Modifier.offset(y = top(row.start)).width(dayWidth)
@@ -579,17 +616,38 @@ private fun ExamBlock(exam: Exam, bounds: Modifier, related: Int, open: () -> Un
     Surface(onClick = open, modifier = bounds.padding(1.dp).semantics {
         contentDescription = "查看${exam.name}考试详情" + if (related > 1) "，$related 项时间冲突" else ""
     }, color = colors.container, contentColor = colors.onContainer, shape = RoundedCornerShape(8.dp)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth().drawBehind {
+        BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth().drawBehind {
             drawRoundRect(colors.accent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
                 style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()))))
         }.padding(horizontal = 4.dp, vertical = 3.dp)) {
+            val availableHeight = maxHeight
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("考", Modifier.background(colors.onContainer, CircleShape).padding(horizontal = 3.dp),
                     color = colors.container, fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
-                Text(exam.name, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold)
-                if (exam.location.isNotBlank()) Text("@${exam.location}", fontSize = 10.sp, lineHeight = 11.sp)
+                Text(
+                    exam.name,
+                    fontSize = 11.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = if (availableHeight < 64.dp) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (exam.location.isNotBlank()) Text(
+                    "@${exam.location}",
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            if (related > 1) Text("×$related", Modifier.align(Alignment.BottomEnd), fontSize = 9.sp, lineHeight = 10.sp)
+            if (related > 1) Text(
+                "×$related",
+                Modifier.align(Alignment.BottomEnd)
+                    .background(colors.onContainer.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 3.dp),
+                fontSize = 8.sp,
+                lineHeight = 9.sp,
+            )
         }
     }
 }

@@ -1,12 +1,15 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccessTime
@@ -42,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -184,7 +189,25 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
                     open(Destination.Grades)
                 }
             }
-            if (stats.failing.isNotEmpty()) StatusPill("${stats.failing.size} 门课程未通过", Meaning.Danger)
+            if (stats.failing.isNotEmpty()) {
+                val danger = Meaning.Danger.colors()
+                Surface(
+                    onClick = { open(Destination.Grades) },
+                    shape = CircleShape,
+                    color = danger.container,
+                    contentColor = danger.onContainer,
+                    modifier = Modifier.semantics { contentDescription = "${stats.failing.size} 门课程未通过，查看成绩" },
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = statusPillHorizontalPadding, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${stats.failing.size} 门课程未通过", style = MaterialTheme.typography.labelMedium)
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp))
+                    }
+                }
+            }
         }
     }
     ToolkitScreen(
@@ -312,14 +335,23 @@ private fun TodayTimeline(items: List<CampusClass>, courseColors: Map<String, In
             Text("今日剩余课次", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = open) { Text("查看课表") }
         }
-        for (item in items) {
+        items.forEachIndexed { index, item ->
             val session = item.session
             val colors = TimetablePalette.colors(courseColors[session.name] ?: 0)
-            Surface(onClick = { details(session) }, shape = MaterialTheme.shapes.small) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.size(9.dp).background(colors.container, CircleShape))
-                        Box(Modifier.height(36.dp).width(3.dp).background(colors.container.copy(alpha = 0.32f), CircleShape))
+            Surface(onClick = { details(session) }, shape = MaterialTheme.shapes.small, color = Color.Transparent) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(
+                        Modifier.fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(Modifier.padding(top = 4.dp).size(9.dp).background(colors.container, CircleShape))
+                        if (index < items.lastIndex) {
+                            Box(Modifier.weight(1f).width(2.5.dp).background(colors.container.copy(alpha = 0.32f), CircleShape))
+                        }
                     }
                     Column {
                         Text(session.timeText, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
@@ -419,10 +451,14 @@ internal fun ExamsScreen(
                 }
                 if (past.isNotEmpty()) {
                     item {
+                        val arrowRotation by animateFloatAsState(if (expandPast) 180f else 0f, label = "考表展开箭头")
                         TextButton(onClick = { expandPast = !expandPast }) {
                             Text("已结束 · ${past.size} 场")
-                            Icon(if (expandPast) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                if (expandPast) "收起已结束考试" else "展开已结束考试")
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                if (expandPast) "收起已结束考试" else "展开已结束考试",
+                                Modifier.rotate(arrowRotation),
+                            )
                         }
                     }
                     if (expandPast) items(past.size) { index -> ExamCard(past[past.lastIndex - index], today, ended = true) }

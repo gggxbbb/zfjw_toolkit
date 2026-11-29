@@ -3,6 +3,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -13,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,12 +41,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +63,7 @@ import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -76,6 +81,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,6 +91,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +110,7 @@ internal fun ToolkitScreen(
     titleBadge: (@Composable () -> Unit)? = null,
     titleContent: (@Composable () -> Unit)? = null,
     floatingActionButton: @Composable () -> Unit = {},
+    loading: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy = LocalBusy.current
@@ -132,7 +140,7 @@ internal fun ToolkitScreen(
                     actions()
                     rootActions()
                 }, scrollBehavior = scroll)
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在处理数据" })
+                if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在处理数据" })
             }
         },
         floatingActionButton = floatingActionButton,
@@ -186,9 +194,17 @@ internal fun Heading(title: String) {
 
 @Composable
 internal fun DetailValue(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(value, style = MaterialTheme.typography.labelLarge)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val valueMaxWidth = maxWidth * 0.62f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                value,
+                Modifier.widthIn(max = valueMaxWidth),
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                textAlign = TextAlign.End,
+            )
+        }
     }
 }
 
@@ -206,13 +222,14 @@ internal fun FloatingNavPill(modifier: Modifier = Modifier, content: @Composable
 @Composable
 internal fun FloatingNavItem(destination: Destination, selected: Boolean, enabled: Boolean, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val container by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, tween(180), label = "导航选中背景")
+    val tint by animateColorAsState(if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, tween(180), label = "导航选中色")
     Row(Modifier.height(48.dp).clip(CircleShape)
-        .background(if (selected) colors.primaryContainer else Color.Transparent)
+        .background(container)
         .selectable(selected, enabled = enabled, role = Role.Tab, onClick = open)
         .semantics { contentDescription = destination.title }
         .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        val tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
         Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), null, Modifier.size(18.dp), tint)
         Text(destination.title, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
     }
@@ -246,6 +263,10 @@ internal fun InputField(
     change: (String) -> Unit,
     keyboard: KeyboardType = KeyboardType.Text,
     error: String? = null,
+    leadingIcon: ImageVector? = null,
+    clearable: Boolean = true,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null,
 ) {
     OutlinedTextField(
         value = value,
@@ -253,7 +274,12 @@ internal fun InputField(
         label = { Text(label) },
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        leadingIcon = leadingIcon?.let { icon -> { Icon(icon, null) } },
+        trailingIcon = if (clearable && value.isNotEmpty()) ({
+            IconButton(onClick = { change("") }) { Icon(Icons.Rounded.Close, "清除$label") }
+        }) else null,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = imeAction),
+        keyboardActions = if (onImeAction != null) KeyboardActions(onAny = { onImeAction() }) else KeyboardActions.Default,
         shape = MaterialTheme.shapes.small,
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
@@ -368,18 +394,27 @@ internal fun SettingsRow(
     title: String, icon: ImageVector, subtitle: String? = null, divider: Boolean = false,
     enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val row: @Composable () -> Unit = {
         if (divider) HorizontalDivider(Modifier.padding(start = 56.dp, end = 16.dp))
-        ListItem(
-            headlineContent = { Text(title) },
-            supportingContent = subtitle?.let { { Text(it) } },
-            leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
-            trailingContent = trailing,
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = if (subtitle == null) 56.dp else 72.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .alpha(if (enabled) 1f else 0.38f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Icon(icon, null, tint = scheme.primary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant) }
+            }
+            trailing?.invoke()
+        }
     }
-    if (onClick == null) row() else Surface(onClick = onClick, enabled = enabled, color = Color.Transparent,
-        modifier = Modifier.semantics { contentDescription = title }, content = row)
+    if (onClick == null) Column(content = { row() }) else Surface(onClick = onClick, enabled = enabled, color = Color.Transparent) {
+        Column { row() }
+    }
 }
 
 @Composable
@@ -422,7 +457,7 @@ internal fun <T> ToolkitPickerSheet(
     var query by rememberSaveable { mutableStateOf("") }
     val matches = choices.filter { label(it).contains(query.trim(), ignoreCase = true) }
     ToolkitBottomSheet(title, dismiss, scrollable = false) {
-        if (search) InputField("搜索", query, { query = it })
+        if (search) InputField("搜索", query, { query = it }, leadingIcon = Icons.Rounded.Search, imeAction = ImeAction.Search)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
             if (matches.isEmpty()) item { Text("没有可选项", Modifier.padding(12.dp)) }
             for ((section, entries) in matches.groupBy { group?.invoke(it).orEmpty() }) {
@@ -479,12 +514,18 @@ internal fun AnimatedNumericText(
 }
 
 @Composable
-internal fun AnimatedProgress(value: Float, label: String, color: Color = MaterialTheme.colorScheme.primary) {
+internal fun AnimatedProgress(
+    value: Float,
+    label: String,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = ProgressIndicatorDefaults.linearTrackColor,
+) {
     val progress by animateFloatAsState(value.coerceIn(0f, 1f), tween(360), label = label)
     LinearProgressIndicator(
         progress = { progress },
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         color = color,
+        trackColor = trackColor,
         gapSize = 0.dp,
         drawStopIndicator = {},
     )

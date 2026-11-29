@@ -29,6 +29,7 @@ import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberShapeComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
 import com.patrykandpatrick.vico.compose.common.fill
+import com.patrykandpatrick.vico.compose.common.insets
 import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
@@ -40,6 +41,7 @@ import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+import kotlin.math.floor
 
 private val academicYear = Regex("(\\d{4}).*第([12一二])学期")
 private val semesterLabels = ExtraStore.Key<List<String>>()
@@ -72,15 +74,22 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
     val decorations = remember(target, line) { listOf(HorizontalLine({ target }, line)) }
     val yTicks = remember { VerticalAxis.ItemPlacer.count({ 5 }) }
     val range = remember(points, target) {
+        val lowest = minOf(target, points.minOf { it.second })
+        val minY = if (lowest >= 1.5) (floor((lowest - 0.5) * 2.0) / 2.0).coerceIn(0.0, 3.0) else minOf(0.0, lowest)
         CartesianLayerRangeProvider.fixed(
-            minY = minOf(0.0, points.minOf { it.second }),
+            minY = minY,
             maxY = maxOf(5.0, target, points.maxOf { it.second }),
         )
     }
     val gradient = remember(color) {
         LineCartesianLayer.AreaFill.single(fill(ShaderProvider.verticalGradient(color.copy(alpha = 0.28f).toArgb(), Color.Transparent.toArgb())))
     }
-    val markerLabel = rememberTextComponent(color = scheme.onSurface, textSize = 12.sp)
+    val markerLabel = rememberTextComponent(
+        color = scheme.inverseOnSurface,
+        textSize = 12.sp,
+        background = rememberShapeComponent(fill(scheme.inverseSurface), CorneredShape.Pill),
+        padding = insets(horizontal = 8.dp, vertical = 4.dp),
+    )
     ProvideVicoTheme(rememberM3VicoTheme()) {
         val series = LineCartesianLayer.rememberLine(
             fill = LineCartesianLayer.LineFill.single(fill(color)), areaFill = gradient,
@@ -95,7 +104,7 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
                 rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(series), pointSpacing = 42.dp, rangeProvider = range),
                 startAxis = VerticalAxis.rememberStart(label = axisLabel, guideline = gridline, itemPlacer = yTicks),
                 bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, guideline = null, valueFormatter = { context, value, _ ->
-                    context.model.extraStore[semesterLabels][value.toInt()]
+                    context.model.extraStore[semesterLabels].getOrNull(value.toInt()).orEmpty()
                 }),
                 marker = rememberDefaultCartesianMarker(markerLabel, guideline = guideline, indicator = { point }),
                 decorations = decorations,

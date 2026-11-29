@@ -8,14 +8,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ElectricBolt
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -872,8 +878,8 @@ internal fun DormElectricityCard(
                         modifier = Modifier.padding(bottom = 2.dp),
                     )
                 }
-                IconButton(onClick = onRefresh, enabled = !refreshing, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(18.dp))
+                IconButton(onClick = onRefresh, enabled = !refreshing) {
+                    Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(20.dp))
                 }
             }
             IconLine(Icons.Rounded.ElectricBolt, buildDormSummaryLine(snapshot))
@@ -895,13 +901,13 @@ internal fun DormElectricityCard(
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (refreshing) "正在获取宿舍电量…" else "点击右上角刷新按钮获取当前宿舍电量",
+                    if (refreshing) "正在获取宿舍电量…" else "点击右侧刷新按钮获取当前宿舍电量",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                IconButton(onClick = onRefresh, enabled = !refreshing, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(18.dp))
+                IconButton(onClick = onRefresh, enabled = !refreshing) {
+                    Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(20.dp))
                 }
             }
         }
@@ -967,7 +973,7 @@ internal fun DormElectricitySettingsScreen(
         }
     }
 
-    ToolkitScreen("宿舍电量", back) { padding ->
+    ToolkitScreen("宿舍电量", back, loading = loading) { padding ->
         Content(padding, modifier = Modifier.testTag("宿舍电量设置内容")) {
             item {
                 ToolkitCard {
@@ -989,7 +995,11 @@ internal fun DormElectricitySettingsScreen(
                                 .onFailure { actionError = it.localizedMessage ?: "无法识别链接" }
                         }) { Text(if (loading) "正在验证…" else "提取并查询") }
                         if (account != null) FilledTonalButton(enabled = !loading, onClick = { queryNow() }) {
-                            Text("立即刷新")
+                            if (loading) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (loading) "正在刷新…" else "立即刷新")
                         }
                     }
                 }
@@ -1080,7 +1090,8 @@ internal fun DormElectricitySettingsScreen(
                             Heading("月度用电统计")
                             Text("点击月份查看当月逐日用电明细", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            for (month in snapshot.monthlyUsage.asReversed()) {
+                            val months = snapshot.monthlyUsage.asReversed()
+                            months.forEachIndexed { index, month ->
                                 Surface(
                                     onClick = { selectedMonth = month.yearMonth },
                                     shape = MaterialTheme.shapes.small,
@@ -1095,9 +1106,17 @@ internal fun DormElectricitySettingsScreen(
                                             style = MaterialTheme.typography.bodyMedium)
                                         Text("${display(month.use, 2)} 度 · ≈ ${formatElectricityCost(month.use)}",
                                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            null,
+                                            Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                if (index < months.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                }
                             }
                         }
                     }
@@ -1184,6 +1203,16 @@ private fun isReferenceDay(entry: DormDailyUsage, referenceDate: LocalDate?): Bo
     return entry.date == mmDd || entry.date.endsWith("-$mmDd")
 }
 
+private fun formatShortChartDate(raw: String): String {
+    val trimmed = raw.trim()
+    val parts = trimmed.split('-', '/')
+    return if (parts.size >= 2) {
+        val month = parts[parts.size - 2].toIntOrNull()
+        val day = parts[parts.size - 1].toIntOrNull()
+        if (month != null && day != null) "$month/$day" else trimmed
+    } else trimmed
+}
+
 @Composable
 private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: LocalDate?) {
     val maxUse = (days.maxOfOrNull { it.use } ?: 0.0).coerceAtLeast(1.0)
@@ -1194,9 +1223,9 @@ private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: Local
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(148.dp)
+                .height(156.dp)
                 .semantics { contentDescription = "近 7 日用电趋势：$summaryDesc" },
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             for (day in days) {
@@ -1213,6 +1242,7 @@ private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: Local
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                     )
                     Box(
                         Modifier
@@ -1223,23 +1253,25 @@ private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: Local
                         Box(
                             Modifier
                                 .fillMaxWidth(0.64f)
-                                .height((92.dp * fraction).coerceAtLeast(4.dp))
+                                .fillMaxHeight(fraction)
+                                .heightIn(min = 4.dp)
                                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                                 .background(barColor),
                         )
                     }
                     Text(
-                        day.date,
+                        formatShortChartDate(day.date),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Clip,
+                        softWrap = false,
                     )
                     Text(
                         if (isToday) "今日" else shortWeekday(day.weekday).ifBlank { " " },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -1372,7 +1404,7 @@ private fun DormRoomPickerSheet(
         val breadcrumb = listOfNotNull(zone?.name, building?.name, floor?.name).take(step).joinToString(" › ")
         if (breadcrumb.isNotBlank()) Text(breadcrumb, style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        InputField("搜索名称", query, { query = it })
+        InputField("搜索名称", query, { query = it }, leadingIcon = Icons.Rounded.Search, imeAction = ImeAction.Search)
         when {
             loading -> Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = "正在加载宿舍列表" })

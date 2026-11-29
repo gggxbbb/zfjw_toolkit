@@ -1,6 +1,8 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,16 +15,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -41,11 +46,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -101,7 +109,9 @@ private fun GradesScreen(
                     Button(onClick = { open(Destination.CaptureGrades) }) { Text("采集成绩") }
                 }
             }
-            item(key = "gpa-hero") { GpaHero(data, stats, degreeOnly, twoColumns, changeScope, open) }
+            if (data.stats != null || data.plan != null) {
+                item(key = "gpa-hero") { GpaHero(data, stats, degreeOnly, twoColumns, changeScope, open) }
+            }
             if (data.stats != null) {
                 val chart: @Composable () -> Unit = { GradeTrend(semesters, data.goals, degreeOnly, changeScope) }
                 val distribution: @Composable () -> Unit = {
@@ -119,12 +129,22 @@ private fun GradesScreen(
                 }
             }
             item(key = "filters") {
-                GradeSectionHeading("单科成绩明细", degreeOnly, changeScope)
-                InputField("搜索课程名称或编号", query, { query = it })
+                if (data.grades.isNotEmpty()) {
+                    GradeSectionHeading("单科成绩明细", degreeOnly, changeScope)
+                    InputField(
+                        "搜索课程名称或编号",
+                        query,
+                        { query = it },
+                        leadingIcon = Icons.Rounded.Search,
+                        imeAction = ImeAction.Search,
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(failingOnly, { failingOnly = !failingOnly }, { Text("不及格") }, modifier = Modifier.semantics {
-                        contentDescription = "仅看不及格课程"
-                    })
+                    if (data.grades.isNotEmpty()) {
+                        FilterChip(failingOnly, { failingOnly = !failingOnly }, { Text("不及格") }, modifier = Modifier.semantics {
+                            contentDescription = "仅看不及格课程"
+                        })
+                    }
                     TextButton(onClick = { open(Destination.ManageGrades) }) { Text("管理全部数据") }
                     TextButton(onClick = showHiddenGrades) { Text("查看已隐藏") }
                     if (data.plan == null) TextButton(onClick = { open(Destination.ManagePlan) }) { Text("管理教学计划") }
@@ -195,12 +215,18 @@ private fun GradesScreen(
 private fun GpaHero(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, wide: Boolean, toggle: () -> Unit, open: (Destination) -> Unit) {
     HeroCard {
         val summary: @Composable () -> Unit = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GpaValue("总 GPA", stats.all.gpa, data.goals.getValue(Goal.TotalTarget), Modifier.weight(1f))
-                GpaValue("学位 GPA", stats.degree.gpa, data.goals.getValue(Goal.DegreeTarget),
-                    Modifier.weight(1f).clickable(onClick = toggle).semantics {
+                GpaValue(
+                    "学位 GPA",
+                    stats.degree.gpa,
+                    data.goals.getValue(Goal.DegreeTarget),
+                    Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(onClick = toggle).semantics {
                         contentDescription = if (degreeOnly) "学位 GPA，查看全部课程" else "学位 GPA，仅看学位课"
-                    })
+                    },
+                    interactive = true,
+                    active = degreeOnly,
+                )
             }
         }
         if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -214,13 +240,31 @@ private fun GpaHero(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, w
 }
 
 @Composable
-private fun GpaValue(label: String, gpa: Double?, target: Double, modifier: Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Text(display(gpa), style = MaterialTheme.typography.displaySmall)
+private fun GpaValue(
+    label: String,
+    gpa: Double?,
+    target: Double,
+    modifier: Modifier,
+    interactive: Boolean = false,
+    active: Boolean = false,
+) {
+    val container = if (active) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.10f) else Color.Transparent
+    Column(
+        modifier.clip(MaterialTheme.shapes.small).background(container).padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            if (interactive) Icon(Icons.Rounded.FilterList, null, Modifier.size(15.dp))
+        }
+        AnimatedNumericText(display(gpa), MaterialTheme.typography.displaySmall)
         if (gpa != null) {
             StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Warning)
-            if (target > 0) AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
+            if (target > 0) AnimatedProgress(
+                (gpa / target).toFloat(),
+                "$label 达成进度",
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
+            )
         }
     }
 }
@@ -252,11 +296,13 @@ private fun GradeOverview(stats: GradeStats, latest: GradeHistoryEntry?) {
             Text(if (more) "收起更多统计" else "展开更多统计")
             Icon(if (more) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
         }
-        if (more) ToolkitCard {
-            stats.all.highest?.let { DetailValue("最高分 · ${it.name}", display(it.score, 0)) }
-            stats.all.lowest?.let { DetailValue("最低分 · ${it.name}", display(it.score, 0)) }
-            DetailValue("非百分制", "${stats.all.nonNumeric} 门")
-            latest?.let { DetailValue("最近采集", instantLabel(it.capturedAt)) }
+        AnimatedVisibility(visible = more) {
+            ToolkitCard {
+                stats.all.highest?.let { DetailValue("最高分 · ${it.name}", display(it.score, 0)) }
+                stats.all.lowest?.let { DetailValue("最低分 · ${it.name}", display(it.score, 0)) }
+                DetailValue("非百分制", "${stats.all.nonNumeric} 门")
+                latest?.let { DetailValue("最近采集", instantLabel(it.capturedAt)) }
+            }
         }
     }
 }
@@ -355,10 +401,14 @@ private fun GradeWarnings(title: String, records: List<CourseRecord>, meaning: M
                 shape = MaterialTheme.shapes.small) {
                 Row(Modifier.padding(8.dp)) { ExpandHeading("$title · ${records.size} 门", expanded, icon) }
             }
-            if (expanded) for (record in records) {
-                HorizontalDivider(color = colors.accent.copy(alpha = 0.2f))
-                Row(Modifier.padding(horizontal = 8.dp)) {
-                    DetailValue(record.name, if (record.exempt) "${display(record.credit, 1)} 学分" else display(record.score, 0))
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (record in records) {
+                        HorizontalDivider(color = colors.accent.copy(alpha = 0.2f))
+                        Row(Modifier.padding(horizontal = 8.dp)) {
+                            DetailValue(record.name, if (record.exempt) "${display(record.credit, 1)} 学分" else display(record.score, 0))
+                        }
+                    }
                 }
             }
         }

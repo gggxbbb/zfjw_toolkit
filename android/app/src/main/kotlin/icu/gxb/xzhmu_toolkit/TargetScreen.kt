@@ -1,5 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,6 +15,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +55,11 @@ internal fun PlanGoalSummary(data: ToolkitData, stats: GradeStats, degreeOnly: B
             val completed = stats.all.totalCredits
             val total = plan.graduationCredits
             DetailValue("已修 / 毕业要求", "${display(completed, 1)} / ${display(total, 1)} 学分")
-            AnimatedProgress(if (total > 0) (completed / total).toFloat() else 0f, "毕业学分进度")
+            AnimatedProgress(
+                if (total > 0) (completed / total).toFloat() else 0f,
+                "毕业学分进度",
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
+            )
             val target = data.goals.getValue(if (degreeOnly) Goal.DegreeTarget else Goal.TotalTarget)
             val analysis = remember(stats, plan, target, degreeOnly) { analyzeTarget(stats, plan, target, degreeOnly) }
             GoalPrediction(analysis, target, degreeOnly)
@@ -75,9 +82,16 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
         else -> "暂无可计算的 GPA" to Meaning.Neutral
     }
     val colors = meaning.colors()
-    Surface(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth().semantics {
-        contentDescription = if (expanded) "收起目标预测" else "展开目标预测"
-    }, shape = MaterialTheme.shapes.small, color = colors.container, contentColor = colors.onContainer) {
+    Surface(
+        onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().semantics {
+            contentDescription = if (expanded) "收起目标预测" else "展开目标预测"
+        },
+        shape = MaterialTheme.shapes.small,
+        color = colors.container,
+        contentColor = colors.onContainer,
+        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.38f)),
+    ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -88,16 +102,18 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
             Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
         }
     }
-    if (expanded) {
-        if (!analysis.planScopeIdentified) {
-            Text("培养方案缺少学位课标记", style = MaterialTheme.typography.bodySmall)
-        }
-        DetailValue("目标 GPA", display(target))
-        if (analysis.remaining > 0) {
-            DetailValue("假设剩余课程平均 GPA", display(prediction.toDouble(), 1))
-            ScoreSlider("假设剩余课程平均 GPA", prediction, 5f, listOf(2.5f, 3f, 3.5f, 4f), 1) { prediction = it }
-            Text("预计最终 GPA", style = MaterialTheme.typography.labelLarge)
-            AnimatedNumericText(display(analysis.project(prediction.toDouble())), MaterialTheme.typography.headlineMedium)
+    AnimatedVisibility(visible = expanded) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!analysis.planScopeIdentified) {
+                Text("培养方案缺少学位课标记", style = MaterialTheme.typography.bodySmall)
+            }
+            DetailValue("目标 GPA", display(target))
+            if (analysis.remaining > 0) {
+                DetailValue("假设剩余课程平均 GPA", display(prediction.toDouble(), 1))
+                ScoreSlider("假设剩余课程平均 GPA", prediction, 5f, listOf(2.5f, 3f, 3.5f, 4f), 1) { prediction = it }
+                Text("预计最终 GPA", style = MaterialTheme.typography.labelLarge)
+                AnimatedNumericText(display(analysis.project(prediction.toDouble())), MaterialTheme.typography.headlineMedium)
+            }
         }
     }
 }
@@ -105,9 +121,14 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
 @Composable
 private fun ScoreSlider(label: String, value: Float, max: Float, presets: List<Float>, digits: Int, onChange: (Float) -> Unit) {
     val haptic = LocalHapticFeedback.current
-    Slider(value, onChange, valueRange = 0f..max,
+    Slider(
+        value,
+        onChange,
+        valueRange = 0f..max,
         onValueChangeFinished = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) },
-        modifier = Modifier.semantics { contentDescription = label })
+        colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f)),
+        modifier = Modifier.semantics { contentDescription = label },
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (preset in presets) {
             val shown = display(preset.toDouble(), digits)

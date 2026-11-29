@@ -8,10 +8,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,7 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
@@ -352,7 +355,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
 
 internal enum class Destination(val title: String, val icon: ImageVector? = null, val selectedIcon: ImageVector? = null) {
     Home("首页", Icons.Outlined.Home, Icons.Rounded.Home),
-    Timetable("课表", Icons.Outlined.CalendarMonth, Icons.Rounded.DateRange),
+    Timetable("课表", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
     Grades("成绩", Icons.Outlined.School, Icons.Rounded.School),
     Settings("设置"),
     Exams("考表"),
@@ -489,8 +492,13 @@ private fun ToolkitApp(model: ToolkitModel) {
                     }
                     }
                 }
-                if (root && !wide && !keyboardVisible) {
-                    FloatingNavPill(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) {
+                AnimatedVisibility(
+                    visible = root && !wide && !keyboardVisible,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+                    exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 },
+                ) {
+                    FloatingNavPill {
                         for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
                             openTab(destination)
                         }
