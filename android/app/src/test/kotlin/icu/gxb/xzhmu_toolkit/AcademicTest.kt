@@ -1,0 +1,83 @@
+package icu.gxb.xzhmu_toolkit
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+
+class AcademicTest {
+    @Test
+    fun countsHighestAttemptAndKeepsExemptCreditSeparate() {
+        val initial = CourseRecord(kch = "1", kcmc = "系统解剖学", xf = "4", bfzcj = "55", sfxwkc = "是")
+        val retry = initial.copy(bfzcj = "90", jd = "4.3")
+        val exempt = CourseRecord(kch = "2", kcmc = "免修课程", cj = "免修", xf = "2")
+        val stats = computeStats(listOf(initial, retry, exempt))
+        assertEquals(3, stats.attempts)
+        assertEquals(4.3, stats.all.gpa!!, 0.0001)
+        assertEquals(4.3, stats.degree.gpa!!, 0.0001)
+        assertEquals(4.0, stats.all.earnedCredits, 0.0001)
+        assertEquals(listOf(exempt), stats.exempt)
+        assertTrue(stats.failing.isEmpty())
+    }
+
+    @Test
+    fun computesTargetAndSimulatesUsingCreditsAndReplacementScore() {
+        val record = CourseRecord(kch = "1", xf = "4", bfzcj = "80", jd = "3", sfxwkc = "是")
+        val stats = computeStats(listOf(record))
+        val course = PlannedCourse("2", "计划课程", 6.0, "2026", "1", "是")
+        val plan = TeachingPlan("", 10.0, listOf(course))
+        assertEquals(3.0, analyzeTarget(stats, plan, 3.0, true).required!!, 0.0001)
+        val (all, degree) = simulateGrades(stats, mapOf("1" to 90.0, "2" to 70.0), plan.courses)
+        assertEquals(2.8, all.gpa!!, 0.0001)
+        assertEquals(all, degree)
+    }
+
+    @Test
+    fun expandsRecordedTimetableAndIgnoresPlatformMarkerInChangeComparison() {
+        val fixture = checkNotNull(javaClass.getResourceAsStream("/live_capture_anonymized.json"))
+            .bufferedReader().use { JSONObject(it.readText()) }
+        val capture = parseTimetable(fixture)
+        assertEquals("2026/3", capture.term)
+        assertTrue(capture.sessions.size >= 155)
+        assertEquals((1..7).toSet(), capture.sessions.map(ClassSession::day).toSet())
+        assertTrue(capture.sessions.any { it.teachingType == TeachingType.values[4] })
+        val old = capture.sessions.first()
+        assertTrue(diffTimetable(listOf(old), listOf(old.copy(adjusted = !old.adjusted))).isEmpty())
+        assertEquals("调整", diffTimetable(listOf(old), listOf(old.copy(location = "另一教室"))).single().action)
+        assertThrows(IllegalArgumentException::class.java) { parseWeeks("1-3周、无效") }
+    }
+
+    @Test
+    fun readsExamTimesAndLocations() {
+        val capture = parseExams(jsonObject(
+            "term" to "2026/3", "label" to "2026-2027学年第1学期", "rows" to JSONArray(listOf(jsonObject(
+                "kch" to "1", "kcmc" to "课程样本", "kssj" to "2027-01-08(09:00-11:00)",
+                "cdmc" to "考场样本", "cdxqmc" to "西校区",
+            ))),
+        ))
+        val exam = capture.exams.single()
+        assertEquals(LocalDateTime.of(2027, 1, 8, 9, 0), exam.start)
+        assertEquals(LocalDateTime.of(2027, 1, 8, 11, 0), exam.end)
+        assertEquals("西校区 · 考场样本", exam.location)
+        assertEquals(exam, Exam.fromJson(exam.toJson()))
+    }
+
+    @Test
+    fun parsesHtmlByNamedColumnsAndExportsSpreadsheetSafeCsv() {
+        val html = """<table id="tabGrid"><tr class="jqgrow"><td aria-describedby="tabGrid_kcmc">=课程</td>
+            <td aria-describedby="tabGrid_bfzcj">90</td><td aria-describedby="tabGrid_kch">C1</td></tr></table>"""
+        val grades = parseGradeHtml(html)
+        assertEquals("C1", grades.single().key)
+        assertNotNull(grades.single().score)
+        val csv = gradesCsv(grades).toString(Charsets.UTF_8)
+        assertTrue(csv.startsWith("\uFEFF\"课程代码\""))
+        assertTrue(csv.contains("\"'=课程\""))
+        assertTrue(csv.endsWith("\r\n"))
+        assertFalse(csv.contains("null"))
+    }
+}

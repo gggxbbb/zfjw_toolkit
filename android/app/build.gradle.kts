@@ -1,10 +1,12 @@
 import java.util.Properties
+import java.time.Instant
 
 plugins {
     id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
-    id("dev.flutter.flutter-gradle-plugin")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
+    id("androidx.room")
 }
 
 val keystoreProperties = Properties()
@@ -18,28 +20,29 @@ val releaseSigningIsConfigured = signingProperties.all {
 }
 
 android {
-    namespace = "icu.gxb.zfjw_toolkit"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    namespace = "icu.gxb.xzhmu_toolkit"
+    compileSdk = 36
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
+    buildFeatures {
+        compose = true
+        buildConfig = true
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "icu.gxb.zfjw_toolkit"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        applicationId = "icu.gxb.xzhmu_toolkit"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = "2.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "GIT_COMMIT", "\"\"")
+        buildConfigField("String", "BUILD_TIME_UTC", "\"\"")
     }
 
     signingConfigs {
@@ -60,18 +63,55 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
+            val commit = providers.exec {
+                commandLine("git", "rev-parse", "HEAD")
+            }.standardOutput.asText.get().trim()
+            buildConfigField("String", "GIT_COMMIT", "\"$commit\"")
+            buildConfigField("String", "BUILD_TIME_UTC", "\"${Instant.now()}\"")
         }
     }
 }
 
 gradle.taskGraph.whenReady {
-    if (allTasks.any { it.name.contains("Release", ignoreCase = true) }) {
+    if (allTasks.any { it.name in setOf("assembleRelease", "bundleRelease", "packageRelease") }) {
         check(releaseSigningIsConfigured) {
             "Release signing is not configured. Copy android/key.properties.example to android/key.properties and supply all four values."
         }
     }
 }
 
-flutter {
-    source = "../.."
+kotlin {
+    jvmToolchain(17)
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2025.10.01")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.navigation:navigation-compose:2.9.5")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("com.patrykandpatrick.vico:compose-m3:2.3.6")
+    implementation("androidx.room:room-runtime:2.8.4")
+    ksp("androidx.room:room-compiler:2.8.4")
+    implementation("org.jsoup:jsoup:1.21.2")
+    implementation("com.google.code.gson:gson:2.13.2")
+    implementation("org.apache.commons:commons-csv:1.14.1")
+    implementation("commons-io:commons-io:2.20.0")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

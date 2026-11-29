@@ -1,162 +1,40 @@
-# 正方教务工具箱
+# 徐医工具箱
 
-正方教务工具箱是一款基于 Flutter 的学业管理应用，用于采集成绩、分析目标和查看离线课表。项目包含 Android、iOS 和 Windows 平台工程。
+仅供徐州医科大学学生使用的 Android 学业工具箱。界面采用 Jetpack Compose 和 Material You，随系统切换明暗主题，Android 12 及以上支持系统动态配色。
 
-登录在内嵌的校方教务页面中完成。应用将采集的数据保存在设备本地，供后续统计和查阅。
+## 使用方法
 
-## 功能
+1. 在首页选择“同步教务数据”，在数字徐医页面完成学校的登录验证。
+2. 应用读取成绩、教学计划、课表和考表。登录会话有效时，之后直接选择同步即可重新读取。
+3. 核对读取结果并保存。首次保存课表时，设置第一周的周一和学期总周数。有多份教学计划时，按提示选择自己的计划。
 
-- **成绩统计**：查看总 GPA（平均学分绩点）、学位 GPA、学分和成绩分布，按学期查看成绩趋势。
-- **目标分析**：采集教学计划，分析目标 GPA，并模拟课程成绩变化。
-- **数据管理**：新增、修改或隐藏成绩记录与教学计划课程，重新采集后保留手动修改。
-- **导入导出**：完整 JSON 备份、预览后合并或替换恢复，以及当前／历史成绩 CSV 导出。
-- **离线课表**：按周查看课程安排，保存历史快照，对比新增、取消和调整的课次。
-- **自适应布局**：支持手机、平板和桌面布局，适配浅色与深色主题。
+- **首页**按当前时间展示即将开始的课程、最近考试、未来七天的课表调整和成绩提醒。
+- **成绩**提供总 GPA、学位 GPA、学分、学期趋势及成绩分布。可以新增成绩、对采集记录应用手动修改，或从成绩页面导入 HTML 文件。
+- **目标分析**使用成绩和教学计划计算目标绩点，可以模拟多门课程的成绩变化。
+- **日程**提供每周课表、课表历史与差异，以及按学期查看的考表。课表入口可以在设置中关闭。
+- **设置**可以调整 GPA 目标和最低要求。数据与备份提供完整 JSON 备份、合并导入、替换恢复及成绩 CSV 导出。详见 [数据与备份](docs/data-backup.md)。
 
-应用内置徐州医科大学成绩计算规则包。其他学校的页面结构和计算规则可能不同，使用前请核对适用性。
+已保存的数据可以离线查看。登录验证由学校页面处理，应用将学业数据保存在设备本地。
 
-## 使用说明
+## 构建与测试
 
-Windows 版运行时需要 Microsoft Edge WebView2 Runtime。
+使用 Android Studio 打开 `android` 目录。构建需要 JDK 17 和 Android SDK Platform 36，应用支持 Android 7.0 及以上。
 
-### 采集成绩
+在 `android` 目录执行以下命令。Windows 使用 `gradlew.bat` 执行相同任务。
 
-1. 打开“成绩”页，进入成绩采集页面。
-2. 在内嵌的校方教务页面登录，进入成绩查询页。
-3. 等待应用读取数据，核对采集概览并确认保存。
-4. 返回“成绩”页，查看统计结果、学期趋势和课程警告。
-
-每次确认采集后，应用会保存一份成绩快照，即本次采集的完整成绩记录。
-
-### 分析目标
-
-1. 完成成绩采集，打开“目标分析”页。
-2. 选择“采集教学计划”，进入校方的“教学执行计划查看”页面。
-3. 选择自己的计划，打开“课程信息”页。
-4. 核对采集结果并保存，再进行目标分析和成绩模拟。
-
-### 查看课表
-
-1. 打开“课表”页，选择“采集课表”。
-2. 登录后进入个人课表查询页面，选择学期并查询。
-3. 等待页面加载完成，点击“采集当前学期”。
-4. 首次采集时，按提示设置学期起始日期和周数。
-5. 核对课表变化并确认，随后即可离线查看。
-
-重新采集时，应用会对比当前课表。确认变化后，应用保存新的课表快照；课表无变化时，只更新检查时间。已保存的版本可在“历史快照”中查阅。
-
-请仅采集自己的学业信息，并遵守学校教务系统的使用规定。
-
-### 备份、恢复与导出
-
-打开“设置 → 数据与备份”：
-
-- **导出完整备份**：通过系统文件窗口保存 JSON，包含全部成绩快照、教学计划、手动修改、课表学期与历史、GPA 目标和功能开关。关闭课表入口不影响备份课表数据。
-- **导入完整备份**：选择 JSON 后先校验并展示预览。“确认合并”保留本机数据并跳过相同内容；同一标识下内容不同，或已有计划、修改、设置不同，会阻止合并。“替换本机数据”需再次确认，将本机内容替换为备份。
-- **导出当前成绩**：CSV 包含当前手动修改与新增成绩。
-- **导出历史成绩**：选择一次成绩快照，导出原始记录，不应用当前修改，也不会切换统计数据。
-
-CSV 使用 UTF-8 BOM 和中文列头，供表格分析使用，不能用于完整恢复。JSON 文件不包含密码、Cookie 或 WebView 登录数据，请妥善保管其中的个人学业信息。导入文件上限为 64 MB。
-
-恢复失败时应用会回滚；若中途退出，下次启动会先处理恢复记录。遇到恢复错误时，可在提示页重试。备份格式与恢复机制见 [数据备份说明](docs/data-backup.md)。
-
-## 本地开发
-
-### 环境准备
-
-- Flutter SDK，所附 Dart SDK 须满足 `^3.11.3`。
-- Git，以及目标平台所需的开发环境。
-- 运行采集脚本测试时，还需安装 Node.js。
-
-构建 Windows 版还需准备以下工具：
-
-- Visual Studio，并安装“使用 C++ 的桌面开发”工作负载。
-- NuGet CLI，并将其加入 `PATH`。
-
-### 运行与检查
-
-在仓库根目录安装依赖并启动应用：
-
-```bash
-flutter pub get
-flutter run
+```sh
+bash ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+bash ./gradlew :app:connectedDebugAndroidTest
 ```
 
-提交代码前，运行静态检查和测试：
+运行设备测试前，请连接 Android 设备或启动模拟器。Debug APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
 
-```bash
-flutter analyze
-flutter test
-node --test test/capture/capture_script_timing_test.mjs
-```
+将 [签名配置示例](android/key.properties.example) 复制为 `android/key.properties` 并填写签名信息，再执行 `bash ./gradlew :app:assembleRelease` 构建发布包。发布包显示 Git 提交和 UTC 构建时间，输出到 `android/app/build/outputs/apk/release/`。
 
-## 构建与发布
+[GitHub Actions 工作流](.github/workflows/ci.yml) 构建 Debug APK 并运行单元测试和 Lint。主分支的签名构建使用 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。
 
-### 构建发布包
-
-发布包统一通过 [构建脚本](tool/build_release.dart) 生成。构建前须保持 Git 工作区干净，处理所有未提交的更改。
-
-构建 Android APK（应用安装包）：
-
-```bash
-dart tool/build_release.dart apk
-```
-
-构建 Windows 版：
-
-```bash
-dart tool/build_release.dart windows
-```
-
-在目标名称后追加 Flutter 构建参数。例如，按处理器架构分别生成 APK：
-
-```bash
-dart tool/build_release.dart apk --split-per-abi
-```
-
-脚本会注入 Git 提交哈希与 UTC（协调世界时）构建时间。两项信息显示在“设置 → 关于”中，用于追溯构建来源。直接运行 `flutter build` 时，这两项信息不会自动注入。
-
-### 配置 Android 签名
-
-1. 将 [签名配置示例](android/key.properties.example) 复制为 `android/key.properties`。
-2. 填写 JKS 密钥库路径、密钥别名和密码。
-3. 配置完成后，运行 Android 发布构建命令。
-
-签名配置和 JKS 文件包含敏感信息，请保存在仓库之外或已忽略的路径中。另在团队认可的密码库或加密离线存储中保留恢复副本。
-
-### 持续集成
-
-[GitHub Actions 工作流](.github/workflows/ci.yml) 会在推送到 `main`、创建拉取请求或手动触发时运行检查。检查包括采集脚本测试、静态分析和 Flutter 测试。
-
-推送到 `main` 且检查通过后，工作流会构建签名 APK。构建需要在仓库的 Actions Secrets 中配置以下值：
-
-| 名称 | 内容 |
-| --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | JKS 文件的 Base64 编码内容 |
-| `ANDROID_KEYSTORE_PASSWORD` | JKS 密钥库密码 |
-| `ANDROID_KEY_ALIAS` | 密钥别名 |
-| `ANDROID_KEY_PASSWORD` | 密钥密码 |
-
-Base64 编码本身不提供加密保护。签名材料通过 Actions Secrets 保存和注入。
-
-工作流将 APK 保存为 `zfjw-toolkit-release-apk` 构件，保留 30 天。
-
-## 项目结构
-
-| 路径 | 用途 |
-| --- | --- |
-| `lib/app/` | 应用入口布局与导航 |
-| `lib/capture/` | 教务页面采集脚本与采集流程 |
-| `lib/core/` | 领域模型、解析器与成绩计算规则 |
-| `lib/data/` | 本地 SQLite 数据库与数据仓库 |
-| `lib/features/` | 成绩、目标分析、课表、数据管理与设置 |
-| `lib/ui/` | 主题、排版与通用界面组件 |
-| `test/` | 自动化测试 |
-| `tool/` | 构建工具 |
-| `docs/adr/` | 架构决策记录 |
-
-领域术语见 [CONTEXT.md](CONTEXT.md)，版本变更见 [更新日志](CHANGELOG.md)。
+领域术语见 [CONTEXT.md](CONTEXT.md)，应用结构决策见 [docs/adr](docs/adr)，版本记录见 [更新日志](CHANGELOG.md)。
 
 ## 许可证
 
-本项目采用 [MIT 许可证](LICENSE)。
+[MIT 许可证](LICENSE)。

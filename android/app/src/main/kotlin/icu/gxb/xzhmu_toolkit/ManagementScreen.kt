@@ -1,0 +1,359 @@
+package icu.gxb.xzhmu_toolkit
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+
+private data class GradeRow(val raw: CourseRecord?, val record: CourseRecord, val patch: RecordPatch?) {
+    val hidden get() = patch?.deleted == true
+}
+
+private data class PlanRow(val raw: PlannedCourse?, val course: PlannedCourse, val patch: PlanCoursePatch?) {
+    val hidden get() = patch?.deleted == true
+}
+
+@Composable
+internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, startWithPlan: Boolean, back: () -> Unit) {
+    var plan by rememberSaveable { mutableStateOf(startWithPlan) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var gradeEditor by remember { mutableStateOf<GradeRow?>(null) }
+    var planEditor by remember { mutableStateOf<PlanRow?>(null) }
+    var planInfo by rememberSaveable { mutableStateOf(false) }
+    val gradeRows = remember(data) {
+        val patches = data.recordOverrides.patches.associateBy(RecordPatch::key)
+        data.rawGrades.map { raw ->
+            val patch = patches[raw.recordKey]
+            GradeRow(raw, patch?.applyTo(raw) ?: raw, patch)
+        } + data.recordOverrides.additions.map { GradeRow(null, it, null) }
+    }
+    val planRows = remember(data) {
+        val patches = data.planOverrides.patches.associateBy(PlanCoursePatch::key)
+        data.rawPlan?.courses.orEmpty().map { raw ->
+            val patch = patches[raw.key]
+            PlanRow(raw, patch?.applyTo(raw) ?: raw, patch)
+        } + data.planOverrides.additions.map { PlanRow(null, it, null) }
+    }
+    val term = query.trim()
+    Screen("数据管理", back) { padding ->
+        Content(padding) {
+            item { ChoiceBar(listOf("成绩记录", "教学计划"), if (plan) 1 else 0) { plan = it == 1; query = "" } }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        if (plan) planEditor = PlanRow(null, PlannedCourse("", "", 0.0, "", "", ""), null)
+                        else gradeEditor = GradeRow(null, CourseRecord(), null)
+                    }) { Text(if (plan) "新增计划课程" else "新增成绩") }
+                    if (plan) FilledTonalButton(onClick = { planInfo = true }) { Text("编辑计划信息") }
+                }
+            }
+            item { InputField("搜索课程", query, { query = it }) }
+            if (plan) {
+                val visible = planRows.filter { it.course.name.contains(term, true) || it.course.code.contains(term, true) }
+                if (visible.isEmpty()) item { Text("暂无教学计划课程") }
+                for ((group, rows) in visible.groupBy {
+                    val course = it.course
+                    if (it.hidden) "已隐藏" else listOf(course.suggestedYear, course.suggestedTerm)
+                        .filter(String::isNotBlank).joinToString(" · ").ifEmpty { "未设置建议学期" }
+                }.toSortedMap()) {
+                    item { Heading(group) }
+                    items(rows.size) { index ->
+                        val row = rows[index]
+                        EditRow(row.course.name, buildString {
+                            append("${display(row.course.credits, 1)} 学分")
+                            if (row.raw == null) append(" · 手动新增")
+                            else if (row.patch != null && !row.hidden) append(" · 已修改")
+                        }) { planEditor = row }
+                    }
+                }
+            } else {
+                val visible = gradeRows.filter { it.record.name.contains(term, true) || it.record.key.contains(term, true) }
+                if (visible.isEmpty()) item { Text("暂无成绩记录") }
+                val groups = visible.sortedByDescending { it.record.semesterOrder }
+                    .groupBy { if (it.hidden) "已隐藏" else it.record.semester }
+                for ((group, rows) in groups) {
+                    item { Heading(group) }
+                    items(rows.size) { index ->
+                        val row = rows[index]
+                        val record = row.record
+                        val details = listOfNotNull(
+                            record.cj?.takeIf(String::isNotBlank) ?: record.bfzcj,
+                            record.credit?.let { "${display(it, 1)} 学分" },
+                            if (row.raw == null) "手动新增" else if (row.patch != null && !row.hidden) "已修改" else null,
+                        ).joinToString(" · ")
+                        EditRow(record.name, details) { gradeEditor = row }
+                    }
+                }
+            }
+        }
+    }
+
+    gradeEditor?.let { row ->
+        GradeEditor(row, data, dismiss = { gradeEditor = null }) { overrides ->
+            model.setting(recordOverridesKey, overrides.toJson()) { gradeEditor = null }
+        }
+    }
+    planEditor?.let { row ->
+        PlanEditor(row, data.planOverrides, dismiss = { planEditor = null }) { overrides ->
+            model.setting(planOverridesKey, overrides.toJson()) { planEditor = null }
+        }
+    }
+    if (planInfo) {
+        PlanInfoEditor(data, dismiss = { planInfo = false }) { overrides ->
+            model.setting(planOverridesKey, overrides.toJson()) { planInfo = false }
+        }
+    }
+}
+
+@Composable
+private fun EditRow(title: String, details: String, open: () -> Unit) {
+    Surface(onClick = open, enabled = !LocalBusy.current, shape = MaterialTheme.shapes.medium) {
+        ListItem(headlineContent = { Text(title) }, supportingContent = details.takeIf(String::isNotEmpty)?.let { { Text(it) } })
+    }
+}
+
+private val gradeEditFields = mapOf("cj" to "成绩", "bfzcj" to "百分制成绩", "xf" to "学分", "jd" to "绩点")
+private val gradeIdentityFields = mapOf("kcmc" to "课程名称", "kch" to "课程代码", "xnmmc" to "学年", "xqmmc" to "学期")
+private val yearCode = Regex("""\d{4}""")
+private val termCode = Regex("""\d+""")
+private val chineseTerms = mapOf("一" to "1", "二" to "2", "三" to "3")
+
+@Composable
+private fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, save: (RecordOverrides) -> Unit) {
+    val overrides = data.recordOverrides
+    val raw = row.raw
+    val item = row.record
+    val original = raw?.toJson()
+    val newItem = raw == null && item.key.isEmpty()
+    val input = remember(row) {
+        val json = item.toJson()
+        mutableStateMapOf(*recordFields.map { it to json.text(it) }.toTypedArray())
+    }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var degree by rememberSaveable { mutableStateOf(item.degree) }
+    var manualPoint by rememberSaveable { mutableStateOf(row.patch?.fields?.containsKey("jd") == true || (raw == null && !item.jd.isNullOrBlank())) }
+    var disposition by rememberSaveable { mutableStateOf<String?>(null) }
+
+    if (disposition != null) {
+        Confirm(
+            checkNotNull(disposition),
+            if (raw == null) "删除这条手动新增的成绩记录。" else "此操作会改变当前成绩统计。",
+            "确认", { disposition = null },
+        ) {
+            val next = when (disposition) {
+                "恢复原始成绩" -> overrides.withPatch(RecordPatch(item.recordKey, false, emptyMap()))
+                "隐藏成绩" -> overrides.withPatch(RecordPatch(item.recordKey, true, emptyMap()))
+                else -> overrides.copy(additions = overrides.additions.filterNot { it.recordKey == item.recordKey })
+            }
+            save(next)
+        }
+    } else {
+        EditDialog(if (newItem) "新增成绩" else item.name, dismiss, error, confirm = if (row.hidden) "恢复" else "保存", onSave = {
+            if (row.hidden) {
+                save(overrides.withPatch(RecordPatch(item.recordKey, false, emptyMap())))
+                return@EditDialog
+            }
+            val fields = input.mapValues { it.value.trim() }
+            val invalid = listOf("bfzcj", "xf", "jd").firstOrNull { field ->
+                val value = fields.getValue(field)
+                value.isNotEmpty() && value.toDoubleOrNull()?.isFinite() != true
+            }
+            if (invalid != null) {
+                error = "请填写有效的${gradeEditFields.getValue(invalid)}"
+                return@EditDialog
+            }
+            val next = if (raw == null) {
+                if (fields.getValue("kcmc").isBlank() || (fields.getValue("cj").isBlank() && fields.getValue("bfzcj").isBlank())) {
+                    error = "请填写课程名称和成绩"
+                    return@EditDialog
+                }
+                val year = fields.getValue("xnmmc")
+                val term = fields.getValue("xqmmc")
+                val existingTerm = data.rawGrades.firstOrNull { it.xnmmc == year && it.xqmmc == term }
+                val record = CourseRecord.fromJson(jsonObject(
+                    *fields.filterKeys { it in gradeEditFields || it in gradeIdentityFields }.toList().toTypedArray(),
+                    "xnm" to (existingTerm?.xnm ?: yearCode.find(year)?.value.orEmpty()),
+                    "xqm" to (existingTerm?.xqm ?: chineseTerms[term] ?: termCode.find(term)?.value.orEmpty()),
+                    "sfxwkc" to if (degree) "是" else "否",
+                ), captured = true)
+                overrides.withAddition(record, item.recordKey)
+            } else {
+                val patch = gradeEditFields.keys.mapNotNull { key ->
+                    fields.getValue(key).takeIf { it.isNotEmpty() && it != original?.text(key) }?.let { key to it }
+                }.toMap().toMutableMap()
+                if (degree != raw.degree) patch["sfxwkc"] = if (degree) "是" else "否"
+                overrides.withPatch(RecordPatch(item.recordKey, false, patch))
+            }
+            save(next)
+        }) {
+            if (row.hidden) {
+                Text("恢复后，这条成绩将重新计入统计。")
+            } else {
+                if (raw == null) for ((key, label) in gradeIdentityFields) {
+                    InputField(label, input.getValue(key), { input[key] = it })
+                }
+                for ((key, label) in gradeEditFields) {
+                    InputField(label, input.getValue(key), { value ->
+                        input[key] = value
+                        if (key == "jd") manualPoint = true
+                        if ((key == "cj" || key == "bfzcj") && !manualPoint) {
+                            val current = CourseRecord(cj = input["cj"], bfzcj = input["bfzcj"])
+                            current.gradePoint?.let { input["jd"] = display(it, 1) }
+                        }
+                    }, if (key == "cj") KeyboardType.Text else KeyboardType.Decimal)
+                }
+                if (manualPoint) TextButton(onClick = {
+                    manualPoint = false
+                    val course = CourseRecord(cj = input["cj"], bfzcj = input["bfzcj"])
+                    input["jd"] = course.gradePoint?.let { display(it, 1) }.orEmpty()
+                }) { Text("按成绩计算绩点") }
+                DegreeSwitch(degree) { degree = it }
+                if (row.patch != null) TextButton(onClick = { disposition = "恢复原始成绩" }) { Text("恢复原始成绩") }
+                if (!newItem) TextButton(onClick = { disposition = if (raw == null) "删除成绩" else "隐藏成绩" }) {
+                    Text(if (raw == null) "删除成绩" else "隐藏成绩", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanEditor(row: PlanRow, overrides: PlanOverrides, dismiss: () -> Unit, save: (PlanOverrides) -> Unit) {
+    val raw = row.raw
+    val item = row.course
+    val newItem = raw == null && item.key.isEmpty()
+    var name by rememberSaveable { mutableStateOf(item.name) }
+    var code by rememberSaveable { mutableStateOf(item.code) }
+    var credits by rememberSaveable { mutableStateOf(if (newItem) "" else item.credits.toString()) }
+    var year by rememberSaveable { mutableStateOf(item.suggestedYear) }
+    var term by rememberSaveable { mutableStateOf(item.suggestedTerm) }
+    var degree by rememberSaveable { mutableStateOf(CourseRecord(sfxwkc = item.sfxwkc).degree) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var disposition by rememberSaveable { mutableStateOf<String?>(null) }
+    if (disposition != null) {
+        Confirm(checkNotNull(disposition), "此操作会改变当前教学计划。", "确认", { disposition = null }) {
+            save(when (disposition) {
+                "恢复原始课程" -> overrides.withPatch(PlanCoursePatch(item.key, false, emptyMap()))
+                "隐藏课程" -> overrides.withPatch(PlanCoursePatch(item.key, true, emptyMap()))
+                else -> overrides.copy(additions = overrides.additions.filterNot { it.key == item.key })
+            })
+        }
+    } else {
+        EditDialog(if (newItem) "新增计划课程" else item.name, dismiss, error, confirm = if (row.hidden) "恢复" else "保存", onSave = {
+            if (row.hidden) {
+                save(overrides.withPatch(PlanCoursePatch(item.key, false, emptyMap())))
+                return@EditDialog
+            }
+            val parsed = number(credits)?.takeIf { it.isFinite() && it >= 0 }
+            if ((credits.isNotBlank() && parsed == null) || (raw == null && (name.isBlank() || parsed == null || parsed <= 0))) {
+                error = "请填写有效的课程名称和学分"
+                return@EditDialog
+            }
+            val degreeLabel = if (degree) "是" else "否"
+            val next = if (raw == null) {
+                overrides.withAddition(PlannedCourse(cleanField(code), name.trim(), checkNotNull(parsed), year.trim(), term.trim(), degreeLabel), item.key)
+            } else {
+                val fields = buildMap<String, Any> {
+                    if (parsed != null && parsed != raw.credits) put("credits", parsed)
+                    if (year.isNotBlank() && year.trim() != raw.suggestedYear) put("suggestedYear", year.trim())
+                    if (term.isNotBlank() && term.trim() != raw.suggestedTerm) put("suggestedTerm", term.trim())
+                    if (degree != CourseRecord(sfxwkc = raw.sfxwkc).degree) put("sfxwkc", degreeLabel)
+                }
+                overrides.withPatch(PlanCoursePatch(item.key, false, fields))
+            }
+            save(next)
+        }) {
+            if (row.hidden) {
+                Text("恢复后，这门课程将重新计入目标分析。")
+            } else {
+                if (raw == null) {
+                    InputField("课程名称", name, { name = it })
+                    InputField("课程代码", code, { code = it })
+                }
+                InputField("学分", credits, { credits = it }, KeyboardType.Decimal)
+                InputField("建议学年", year, { year = it })
+                InputField("建议学期", term, { term = it })
+                DegreeSwitch(degree) { degree = it }
+                if (row.patch != null) TextButton(onClick = { disposition = "恢复原始课程" }) { Text("恢复原始课程") }
+                if (!newItem) TextButton(onClick = { disposition = if (raw == null) "删除课程" else "隐藏课程" }) {
+                    Text(if (raw == null) "删除课程" else "隐藏课程", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanInfoEditor(data: ToolkitData, dismiss: () -> Unit, save: (PlanOverrides) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(data.plan?.programName.orEmpty()) }
+    var credits by rememberSaveable { mutableStateOf(data.plan?.graduationCredits?.toString().orEmpty()) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    EditDialog("编辑计划信息", dismiss, error, onSave = {
+        val value = number(credits)?.takeIf { it.isFinite() && it > 0 }
+        if (credits.isNotBlank() && value == null && number(credits) != data.rawPlan?.graduationCredits) {
+            error = "请填写有效的毕业学分"
+        } else {
+            save(data.planOverrides.copy(
+                programName = name.trim().takeIf { it.isNotBlank() && it != data.rawPlan?.programName },
+                graduationCredits = value?.takeIf { it != data.rawPlan?.graduationCredits },
+            ))
+        }
+    }) {
+        InputField("培养方案名称", name, { name = it })
+        InputField("毕业学分", credits, { credits = it }, KeyboardType.Decimal)
+        if (data.planOverrides.programName != null || data.planOverrides.graduationCredits != null) {
+            TextButton(onClick = { save(data.planOverrides.copy(programName = null, graduationCredits = null)) }) { Text("恢复原始计划信息") }
+        }
+    }
+}
+
+@Composable
+private fun DegreeSwitch(checked: Boolean, change: (Boolean) -> Unit) {
+    ListItem(headlineContent = { Text("学位课程") }, trailingContent = { Switch(checked, change) })
+}
+
+@Composable
+internal fun EditDialog(
+    title: String,
+    dismiss: () -> Unit,
+    error: String?,
+    confirm: String = "保存",
+    onSave: () -> Unit,
+    form: @Composable () -> Unit,
+) {
+    val busy = LocalBusy.current
+    AlertDialog(
+        onDismissRequest = { if (!busy) dismiss() },
+        title = { Text(title) },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                form()
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("取消") } },
+        confirmButton = { Button(onClick = onSave, enabled = !busy) { Text(confirm) } },
+    )
+}
