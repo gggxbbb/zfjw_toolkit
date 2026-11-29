@@ -7,8 +7,7 @@
     try {
       frame = document.getElementById('template-container')?.contentDocument;
     } catch (_) {
-      clearInterval(timer);
-      return;
+      frame = null;
     }
     const names = Array.from(frame?.querySelectorAll('.serviceBus__itemName') || []);
     const matches = names.filter(node => node.textContent.trim() === '教学管理平台');
@@ -17,7 +16,7 @@
       matches[0].closest('.serviceBus__item')?.click();
     } else if (attempts >= 20) {
       clearInterval(timer);
-      window.toolkitCapture.postMessage(JSON.stringify({status:'portal', message:'请在办事大厅打开教学管理平台'}));
+      window.toolkitCapture.postMessage(JSON.stringify({status:'portal'}));
     }
   }, 500);
 })();

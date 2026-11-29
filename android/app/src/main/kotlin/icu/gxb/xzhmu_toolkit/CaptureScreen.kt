@@ -4,14 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Message
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -95,6 +94,8 @@ private class CampusCapture(
     private var position = 0
     private var stage = BrowserStage.Idle
     private var portalOpened = false
+    private var desktopPortal = false
+    private var manualPortal = false
     private var injected = false
     private var frame: FrameLayout? = null
     private var active: WebView? = null
@@ -115,6 +116,7 @@ private class CampusCapture(
         private set
 
     private val current get() = queue.getOrNull(position)
+    val timeoutMillis get() = if (stage == BrowserStage.Portal && desktopPortal) 20_000L else 60_000L
 
     fun createView(): FrameLayout = object : FrameLayout(context) {
         override fun onInterceptTouchEvent(event: MotionEvent) = !interactive || super.onInterceptTouchEvent(event)
@@ -160,7 +162,13 @@ private class CampusCapture(
     fun timedOut() {
         when (stage) {
             BrowserStage.Fetching -> skip("等待学校返回${current?.label.orEmpty()}超时")
-            BrowserStage.Portal -> fail("学校登录页面响应超时")
+            BrowserStage.Portal -> {
+                if (desktopPortal && Uri.parse(active?.url.orEmpty()).host == portalHost) {
+                    offerPortal()
+                } else {
+                    fail("学校登录页面响应超时")
+                }
+            }
             else -> Unit
         }
     }
@@ -191,9 +199,21 @@ private class CampusCapture(
 
     private fun openPortal() {
         portalOpened = true
+        desktopPortal = false
+        manualPortal = false
         stage = BrowserStage.Portal
         busy("正在打开数字徐医…")
-        active?.loadUrl(portalUrl)
+        active?.let { web ->
+            web.settings.userAgentString = null
+            web.loadUrl(portalUrl)
+        }
+    }
+
+    private fun offerPortal() {
+        manualPortal = true
+        interactive = true
+        inProgress = false
+        status = "请在办事大厅打开教学管理平台"
     }
 
     private fun busy(text: String) {
@@ -245,7 +265,6 @@ private class CampusCapture(
             allowContentAccess = false
             useWideViewPort = true
             loadWithOverviewMode = true
-            setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
@@ -255,17 +274,6 @@ private class CampusCapture(
                 if (source == active && mainFrame) {
                     acceptMessage(source, origin, message.data)
                 }
-            }
-        }
-        web.webChromeClient = object : WebChromeClient() {
-            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-                if (view != active || stage != BrowserStage.Portal || Uri.parse(view.url.orEmpty()).host != portalHost) return false
-                val popup = createWebView()
-                install(popup)
-                val transport = resultMsg.obj as WebView.WebViewTransport
-                transport.webView = popup
-                resultMsg.sendToTarget()
-                return true
             }
         }
         web.webViewClient = object : WebViewClient() {
@@ -328,8 +336,18 @@ private class CampusCapture(
                     inProgress = false
                 }
                 host == portalHost && (path == "/" || path == "/index.html") -> {
-                    busy("正在连接教学管理平台…")
-                    inject(view, "portal.js")
+                    CookieManager.getInstance().flush()
+                    if (!desktopPortal) {
+                        desktopPortal = true
+                        busy("正在连接教学管理平台…")
+                        val browser = WebSettings.getDefaultUserAgent(context).substringAfter(") ")
+                            .replace(" Version/4.0", "").replace(" Mobile Safari/", " Safari/")
+                        view.settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) $browser"
+                        view.loadUrl(portalUrl)
+                    } else if (!manualPortal) {
+                        busy("正在连接教学管理平台…")
+                        inject(view, "portal.js")
+                    }
                 }
                 host == academicHost && (path.contains("login_slogin") || path == "/") -> {
                     fail("教学管理平台需要重新登录")
@@ -366,9 +384,7 @@ private class CampusCapture(
         if (stage == BrowserStage.Portal && origin.host == portalHost) {
             val reply = JSONObject(message)
             if (reply.text("status") == "portal") {
-                status = reply.text("message")
-                interactive = true
-                inProgress = false
+                offerPortal()
             }
             return
         }
@@ -461,7 +477,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     }
     LaunchedEffect(controller.progressId, controller.inProgress) {
         if (controller.inProgress) {
-            delay(60_000)
+            delay(controller.timeoutMillis)
             controller.timedOut()
         }
     }
