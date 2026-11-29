@@ -32,7 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
-private data class GradeRow(val raw: CourseRecord?, val record: CourseRecord, val patch: RecordPatch?) {
+internal data class GradeRow(val raw: CourseRecord?, val record: CourseRecord, val patch: RecordPatch?) {
     val hidden get() = patch?.deleted == true
 }
 
@@ -53,9 +53,9 @@ private enum class ManagementFilter(val label: String) {
 }
 
 @Composable
-internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, plan: Boolean, back: () -> Unit) {
+internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, plan: Boolean, back: () -> Unit, initiallyHidden: Boolean = false) {
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf(ManagementFilter.All) }
+    var filter by rememberSaveable { mutableStateOf(if (initiallyHidden) ManagementFilter.Hidden else ManagementFilter.All) }
     var gradeEditor by remember { mutableStateOf<GradeRow?>(null) }
     var planEditor by remember { mutableStateOf<PlanRow?>(null) }
     var planInfo by rememberSaveable { mutableStateOf(false) }
@@ -64,7 +64,7 @@ internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, plan: Bool
         data.rawGrades.map { raw ->
             val patch = patches[raw.recordKey]
             GradeRow(raw, patch?.applyTo(raw) ?: raw, patch)
-        } + data.recordOverrides.additions.map { GradeRow(null, it, null) }
+        } + data.recordOverrides.additions.map { GradeRow(null, it, patches[it.recordKey]) }
     }
     val planRows = remember(data) {
         val patches = data.planOverrides.patches.associateBy(PlanCoursePatch::key)
@@ -183,7 +183,7 @@ private val termCode = Regex("""\d+""")
 private val chineseTerms = mapOf("一" to "1", "二" to "2", "三" to "3")
 
 @Composable
-private fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, save: (RecordOverrides) -> Unit) {
+internal fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, save: (RecordOverrides) -> Unit) {
     val overrides = data.recordOverrides
     val raw = row.raw
     val item = row.record
@@ -218,7 +218,7 @@ private fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, s
     } else {
         EditorSheet(if (newItem) "新增成绩" else item.name, dismiss, error, confirm = if (row.hidden) "恢复" else "保存", onSave = {
             if (row.hidden) {
-                save(overrides.withPatch(RecordPatch(item.recordKey, false, emptyMap())))
+                save(overrides.withPatch(checkNotNull(row.patch).copy(deleted = false)))
                 return@EditorSheet
             }
             val fields = input.mapValues { it.value.trim() }

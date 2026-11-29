@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -143,11 +145,13 @@ internal fun Content(
     maxWidth: Dp = 840.dp,
     bottomSpacing: Dp = 24.dp,
     modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
     items: LazyListScope.() -> Unit,
 ) {
     val dockSpacing = LocalDockSpacing.current
     Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = state,
             modifier = modifier.widthIn(max = maxWidth).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp,
                 bottom = maxOf(bottomSpacing, dockSpacing)),

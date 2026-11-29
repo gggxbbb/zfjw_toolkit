@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -34,11 +35,13 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -61,10 +64,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,6 +115,23 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         private set
     var selectedTerm by mutableStateOf<String?>(null)
     var selectedWeek by mutableStateOf<Int?>(null)
+    var gradeTrial by mutableStateOf(false)
+        private set
+    var trialScores by mutableStateOf<Map<String, Double>>(emptyMap())
+        private set
+
+    fun startGradeTrial() { gradeTrial = true }
+
+    fun setTrialScore(course: String, score: Double) {
+        trialScores = trialScores + (course to score)
+    }
+
+    fun clearTrialScores() { trialScores = emptyMap() }
+
+    fun finishGradeTrial() {
+        clearTrialScores()
+        gradeTrial = false
+    }
     var backgroundSync by mutableStateOf(BackgroundSyncState())
         private set
     var pendingSync by mutableStateOf<PendingSyncReview?>(null)
@@ -309,7 +331,6 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     Grades("成绩", Icons.Outlined.School, Icons.Rounded.School),
     Settings("设置"),
     Exams("考表"),
-    TargetAnalysis("目标分析"),
     ManageGrades("成绩管理"),
     ManagePlan("教学计划管理"),
     Backup("数据与备份"),
@@ -353,6 +374,9 @@ private fun ToolkitApp(model: ToolkitModel) {
         else nav.navigate(destination.name) { launchSingleTop = true }
     }
     val back: () -> Unit = { nav.popBackStack() }
+    val showHiddenGrades: () -> Unit = {
+        nav.navigate("${Destination.ManageGrades.name}?hidden=true") { launchSingleTop = true }
+    }
 
     LaunchedEffect(model) {
         model.notifications.collect { snackbar.showSnackbar(it) }
@@ -362,6 +386,7 @@ private fun ToolkitApp(model: ToolkitModel) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 840.dp
                 val root = data != null && route in tabRoutes
+                val trialDock = route == Destination.Grades.name && model.gradeTrial
                 val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val gestureArea = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
                 val settings: @Composable () -> Unit = {
@@ -376,7 +401,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                             settings()
                         }
                     }
-                    CompositionLocalProvider(LocalDockSpacing provides if (wide || keyboardVisible) 0.dp else 76.dp + gestureArea,
+                    CompositionLocalProvider(LocalDockSpacing provides if (keyboardVisible || wide && !trialDock) 0.dp else 76.dp + gestureArea,
                         LocalRootActions provides actions, content = content)
                 }
                 Row(Modifier.fillMaxSize()) {
@@ -414,18 +439,16 @@ private fun ToolkitApp(model: ToolkitModel) {
                                 }
                             } else renderRoot(false) { HomeScreen(data, model, open) }
                         }
-                        composable(Destination.Grades.name) { data?.let { renderRoot(true) { AcademicScreen(it, open) } } }
+                        composable(Destination.Grades.name) { data?.let { renderRoot(true) { AcademicScreen(it, model, open, showHiddenGrades) } } }
                         composable(Destination.Timetable.name) { data?.let { renderRoot(true) { TimetableScreen(it, model, open) } } }
                         composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
                         composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open, back) } }
-                        composable(Destination.TargetAnalysis.name) { data?.let { details ->
-                            ToolkitScreen("目标分析", back, actions = {
-                                IconButton(onClick = { open(Destination.ManagePlan) }) {
-                                    Icon(Icons.Outlined.School, "教学计划管理")
-                                }
-                            }) { padding -> TargetScreen(details, open, padding) }
-                        } }
-                        composable(Destination.ManageGrades.name) { data?.let { ManagementScreen(it, model, false, back) } }
+                        composable("${Destination.ManageGrades.name}?hidden={hidden}", arguments = listOf(navArgument("hidden") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        })) { item ->
+                            data?.let { ManagementScreen(it, model, false, back, initiallyHidden = item.arguments?.getBoolean("hidden") == true) }
+                        }
                         composable(Destination.ManagePlan.name) { data?.let { ManagementScreen(it, model, true, back) } }
                         composable(Destination.Backup.name) { data?.let { BackupScreen(it, model, back) } }
                         composable(Destination.CaptureGrades.name) { CaptureScreen(CaptureKind.Grades, model, back) }
@@ -438,13 +461,26 @@ private fun ToolkitApp(model: ToolkitModel) {
                     }
                     }
                 }
-                if (root && !wide && !keyboardVisible) {
+                if (root && (!wide || trialDock) && !keyboardVisible) {
                     FloatingNavPill(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) {
-                        for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
-                            openTab(destination)
+                        AnimatedContent(trialDock, label = "悬浮导航形态") { trial ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (trial) {
+                                    Text("已拟 ${model.trialScores.size} 门", Modifier.padding(horizontal = 12.dp),
+                                        style = MaterialTheme.typography.labelLarge)
+                                    TextButton(model::clearTrialScores, enabled = model.trialScores.isNotEmpty(),
+                                        modifier = Modifier.semantics { contentDescription = "清空试算" }) { Text("清空") }
+                                    TextButton(model::finishGradeTrial, modifier = Modifier.semantics {
+                                        contentDescription = "完成试算"
+                                    }) { Text("完成试算") }
+                                } else for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
+                                    openTab(destination)
+                                }
+                            }
                         }
                     }
                 }
+                BackHandler(enabled = trialDock && !model.busy, onBack = model::finishGradeTrial)
                 BackHandler(enabled = model.busy) {}
                 if (syncSheet) SyncStatusSheet(model, { syncSheet = false }) { destination ->
                     syncSheet = false

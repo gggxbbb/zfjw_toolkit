@@ -98,7 +98,7 @@ internal data class RecordOverrides(
         return records.mapNotNull { record ->
             val patch = byKey[record.recordKey]
             if (patch?.deleted == true) null else patch?.applyTo(record) ?: record
-        } + additions
+        } + additions.filterNot { byKey[it.recordKey]?.deleted == true }
     }
 
     fun withPatch(patch: RecordPatch) = copy(patches = patches.filterNot { it.key == patch.key } +

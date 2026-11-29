@@ -27,8 +27,14 @@
 
 ## 验收清单
 
-- [ ] 全应用源码中不再存在任何页面内 `ChoiceBar` / 嵌套分段 Tab，三层重叠 Tab 彻底清零。
-- [ ] 「成绩」页顶部一体化主卡可原地展开未来均分预测；开启 `[试算]` 后双 GPA 吸顶实时更新，底部悬浮胶囊同步变形为试算控制条且可一键清空/退出。
-- [ ] 试算模式下待修培养方案与已修课程均可原地展开滑块与快捷分值；常态下点击单科详情抽屉可直接修正成绩或隐藏记录并即时反映到统计。
-- [ ] `./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest` 与全量 Android Instrumented 测试在模拟器全部通过，Room Schema 零意外变更。
-- [ ] 已在 `emulator-5554` 完成窄屏/宽屏 × 浅色/深色实机走查并留存截图至 `.verify/ui-v3/`。
+- [x] 全应用源码中不再存在任何页面内 `ChoiceBar` / 嵌套分段 Tab，三层重叠 Tab 彻底清零。
+- [x] 「成绩」页顶部一体化主卡可原地展开未来均分预测；开启 `[试算]` 后双 GPA 吸顶实时更新，底部悬浮胶囊同步变形为试算控制条且可一键清空/退出。
+- [x] 试算模式下待修培养方案与已修课程均可原地展开滑块与快捷分值；常态下点击单科详情抽屉可直接修正成绩或隐藏记录并即时反映到统计。
+- [x] `./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest` 与全量 Android Instrumented 测试在模拟器全部通过，Room Schema 零意外变更。
+- [x] 已在 `emulator-5554` 完成窄屏/宽屏 × 浅色/深色实机走查并留存截图至 `.verify/ui-v3/`。
+
+## Comments
+
+- 成绩页合并双 GPA、培养方案和目标预测，试算支持吸顶对比、原位调分与悬浮控制条。修正与隐藏采用现有成绩修改设置，隐藏的成绩可从数据管理恢复。同步状态中心与后台采集复用现有实现。
+- `gradlew.bat testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过，10 项单元测试全绿。`emulator-5554` 全量 9 项设备测试通过。随后复验了窄屏成绩路径，并在深色窄屏、浅色宽屏、深色宽屏分别通过 2 项课表和成绩测试。
+- 四种配置各保存 9 张截图，覆盖系统动态配色与徐医蓝。确认窄屏第 1–12 节完整可见、透明胶囊的末尾避让、非本周课程、嵌入考试块和试算吸顶。Room 定义与 v3 开发前一致。
