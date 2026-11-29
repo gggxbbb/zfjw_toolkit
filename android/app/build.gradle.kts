@@ -73,6 +73,9 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             val commit = providers.exec {
                 commandLine("git", "rev-parse", "HEAD")
             }.standardOutput.asText.get().trim()
@@ -80,6 +83,11 @@ android {
             buildConfigField("String", "BUILD_TIME_UTC", "\"${Instant.now()}\"")
         }
     }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    // Commons CSV 使用 Base64。语音编码词典仅供 Commons Codec 的语音算法读取。
+    variant.packaging.resources.excludes.add("org/apache/commons/codec/language/**")
 }
 
 gradle.taskGraph.whenReady {
@@ -119,6 +127,7 @@ dependencies {
     implementation("com.github.zafarkhaja:java-semver:0.10.2")
     implementation("org.apache.commons:commons-csv:1.14.1")
     implementation("commons-io:commons-io:2.20.0")
+    releaseCompileOnly("com.github.spotbugs:spotbugs-annotations:4.9.3")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
