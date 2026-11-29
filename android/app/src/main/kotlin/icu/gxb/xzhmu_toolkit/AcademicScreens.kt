@@ -3,18 +3,15 @@ package icu.gxb.xzhmu_toolkit
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
@@ -54,23 +51,18 @@ import kotlin.math.roundToInt
 internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
     val target = model.academicTargetTab
     val state = rememberSaveableStateHolder()
+    val switchAcademic: @Composable () -> Unit = {
+        ChoiceBar(listOf("成绩", "目标分析"), if (target) 1 else 0) { model.academicTargetTab = it == 1 }
+    }
     ToolkitScreen("学业", actions = {
         SyncStatusButton(model, compact = true, show = showSync)
         IconButton(onClick = { open(if (target) Destination.ManagePlan else Destination.ManageGrades) }) {
             Icon(Icons.Rounded.Storage, "数据管理")
         }
     }) { padding ->
-        Column(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(Modifier.widthIn(max = 840.dp).padding(horizontal = 16.dp)) {
-                    ChoiceBar(listOf("成绩", "目标分析"), if (target) 1 else 0) { model.academicTargetTab = it == 1 }
-                }
-            }
-            Box(Modifier.weight(1f)) {
-                state.SaveableStateProvider(target) {
-                    if (target) TargetScreen(data, open) else GradesScreen(data, open)
-                }
-            }
+        state.SaveableStateProvider(target) {
+            if (target) TargetScreen(data, open, padding, switchAcademic)
+            else GradesScreen(data, open, padding, switchAcademic)
         }
     }
 }
@@ -78,7 +70,7 @@ private enum class GradeFilter(val label: String) { All("全部"), Degree("学�
 
 @Composable
 private fun GradesScreen(
-    data: ToolkitData, open: (Destination) -> Unit,
+    data: ToolkitData, open: (Destination) -> Unit, padding: PaddingValues, switchAcademic: @Composable () -> Unit,
 ) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -96,7 +88,8 @@ private fun GradesScreen(
                 (it.name.contains(term, ignoreCase = true) || it.key.contains(term, ignoreCase = true))
         }.sortedByDescending(CourseRecord::semesterOrder).groupBy(CourseRecord::semester)
     }
-    Content(PaddingValues(), modifier = Modifier.testTag("成绩内容")) {
+    Content(padding, modifier = Modifier.testTag("成绩内容")) {
+        item { switchAcademic() }
         if (stats == null) {
             item {
                 EmptyStateCard("暂无成绩", "采集成绩后可查看绩点、学分和学期趋势。", Icons.Rounded.Assessment) {

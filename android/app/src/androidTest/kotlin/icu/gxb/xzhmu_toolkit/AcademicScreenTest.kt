@@ -1,6 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
@@ -47,6 +49,8 @@ class AcademicScreenTest {
                 waitFor("总 GPA")
                 captureReviewScreen("polish-grades")
                 val chart = "按学期排列的 GPA 趋势图，目标 3.00"
+                compose.onNodeWithTag("成绩内容").performScrollToIndex(3)
+                compose.onNodeWithText("目标分析").assertIsNotDisplayed()
                 compose.onNodeWithTag("成绩内容").performScrollToNode(hasContentDescription(chart))
                 compose.onNodeWithContentDescription(chart).performScrollTo().assertIsDisplayed()
                 captureReviewScreen("polish-trend")
@@ -67,6 +71,7 @@ class AcademicScreenTest {
                 compose.onNodeWithText("临床技能").performClick()
                 compose.onNodeWithText("去数据管理编辑").assertIsDisplayed()
                 compose.onNodeWithContentDescription("关闭成绩记录").performClick()
+                compose.onNodeWithTag("成绩内容").performScrollToIndex(0)
                 compose.onNodeWithText("目标分析").performClick()
                 val predictions = listOf(0.5 to "已达成", 3.0 to "稳步可达", 4.0 to "需要冲刺", 4.5 to "超出 5.00 上限")
                 for ((target, message) in predictions) {
@@ -86,11 +91,17 @@ class AcademicScreenTest {
                 val score = "医学统计学的模拟分数 95"
                 compose.onNodeWithTag("目标分析内容").performScrollToNode(hasContentDescription(score))
                 compose.onNodeWithContentDescription(score).performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithText("成绩").assertIsNotDisplayed()
+                compose.onNodeWithTag("目标分析内容").performScrollToIndex(0)
                 compose.onNodeWithText("成绩").performClick()
+                scroll("成绩内容", "搜索课程名称或编号")
                 compose.onNodeWithText("MED02").assertIsDisplayed()
+                scroll("成绩内容", "不及格")
                 compose.onNodeWithText("不及格").assertIsSelected()
+                compose.onNodeWithTag("成绩内容").performScrollToIndex(0)
                 compose.onNodeWithText("目标分析").performClick()
-                compose.onNodeWithContentDescription(score).assertIsDisplayed().assertIsSelected()
+                compose.onNodeWithTag("目标分析内容").performScrollToNode(hasContentDescription(score))
+                compose.onNodeWithContentDescription(score).performScrollTo().assertIsDisplayed().assertIsSelected()
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }

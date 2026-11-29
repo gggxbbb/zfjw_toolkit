@@ -41,7 +41,7 @@ private data class SimulationCourse(val key: String, val label: String, val scor
 
 @Composable
 internal fun TargetScreen(
-    data: ToolkitData, open: (Destination) -> Unit,
+    data: ToolkitData, open: (Destination) -> Unit, padding: PaddingValues, switchAcademic: @Composable () -> Unit,
 ) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var remainingGpa by rememberSaveable { mutableFloatStateOf(3f) }
@@ -66,8 +66,9 @@ internal fun TargetScreen(
     }
     val active = remember(catalog, scores) { catalog.filter { it.key in scores } }
     val remaining = remember(catalog, scores) { catalog.filterNot { it.key in scores } }
-    Content(PaddingValues(), modifier = Modifier.testTag("目标分析内容")) {
-        item { PlanSummary(plan, stats?.all?.totalCredits ?: 0.0, open) }
+    Content(padding, modifier = Modifier.testTag("目标分析内容")) {
+        item { switchAcademic() }
+        item { PlanSummary(plan, stats?.all?.totalCredits ?: 0.0) }
         if (stats == null) {
             item {
                 EmptyStateCard("暂无成绩", "采集成绩后可计算达成目标所需的绩点。", Icons.Rounded.Assessment) {
@@ -117,7 +118,7 @@ internal fun TargetScreen(
 }
 
 @Composable
-private fun PlanSummary(plan: TeachingPlan?, completed: Double, open: (Destination) -> Unit) {
+private fun PlanSummary(plan: TeachingPlan?, completed: Double) {
     ToolkitCard {
         IconLine(Icons.Rounded.School, if (plan == null) "暂无教学计划" else plan.programName.ifBlank { "教学计划" })
         if (plan != null) {
@@ -126,10 +127,6 @@ private fun PlanSummary(plan: TeachingPlan?, completed: Double, open: (Destinati
             AnimatedProgress(if (total > 0) (completed / total).toFloat() else 0f, "教学计划学分进度")
         } else {
             Text("采集教学计划后可估算剩余学分和目标绩点。", style = MaterialTheme.typography.bodyMedium)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { open(Destination.CapturePlan) }) { Text("采集教学计划") }
-            TextButton(onClick = { open(Destination.ManagePlan) }) { Text("管理计划") }
         }
     }
 }

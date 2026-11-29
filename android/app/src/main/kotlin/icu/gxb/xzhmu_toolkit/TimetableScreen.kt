@@ -148,6 +148,7 @@ internal fun TimetableScreen(
             history -> "历史快照"
             else -> term?.label ?: "课表"
         },
+        titleOverflow = TextOverflow.MiddleEllipsis,
         back = if (history) closeHistory else back,
         actions = {
             if (!history && term == null) SyncStatusButton(model, compact = true, show = showSync)

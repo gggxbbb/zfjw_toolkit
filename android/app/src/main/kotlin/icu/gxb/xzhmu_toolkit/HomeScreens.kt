@@ -158,12 +158,12 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     }
     ToolkitScreen(
         title = homeDateTitle(today),
-        subtitle = { term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) } },
+        titleBadge = { term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) } },
         actions = { SyncStatusButton(model, show = showSync) },
     ) { padding ->
         BoxWithConstraints {
             val wide = maxWidth >= 840.dp
-            Content(padding, maxWidth = if (wide) 1120.dp else 840.dp) {
+            Content(padding, maxWidth = if (wide) 1120.dp else 840.dp, modifier = Modifier.testTag("首页内容")) {
                 if (pending != null) item {
                     PendingSyncNotice(pending, dismissedAt != pending.capturedAt,
                         { dismissedAt = pending.capturedAt }, { open(Destination.SyncReview) })
@@ -202,9 +202,11 @@ private fun UpcomingClassCard(item: CampusClass, now: LocalDateTime, open: () ->
         minutes < 1440 -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
         else -> "${minutes / 1440} 天 ${minutes / 60 % 24} 小时"
     }
-    HeroCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看${session.name}课次详情" }) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconLine(Icons.Rounded.AccessTime, if (active) "正在上课 · 剩余 $countdown" else "下一节课 · $countdown 后开始")
+    HeroCard(onClick = open, contentPadding = toolkitCardContentPadding,
+        modifier = Modifier.semantics { contentDescription = "查看${session.name}课次详情" }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconLine(Icons.Rounded.AccessTime, if (active) "正在上课 · 剩余 $countdown" else "下一节课 · $countdown 后开始",
+                Modifier.weight(1f))
             session.teachingType?.let { StatusPill(it.label, Meaning.Info) }
         }
         Text(session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
@@ -271,11 +273,10 @@ private fun examCountdown(days: Long) = when (days) {
 
 @Composable
 private fun HomeGpaTile(label: String, gpa: Double?, target: Double, modifier: Modifier, open: () -> Unit) {
-    BentoStatTile(label, display(gpa), Icons.AutoMirrored.Rounded.TrendingUp, modifier, onClick = open) {
-        if (gpa != null) {
-            StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Warning)
-            if (target > 0) AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
-        }
+    BentoStatTile(label, display(gpa), Icons.AutoMirrored.Rounded.TrendingUp, modifier, onClick = open, badge = {
+        if (gpa != null) StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Warning)
+    }) {
+        if (gpa != null && target > 0) AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
     }
 }
 

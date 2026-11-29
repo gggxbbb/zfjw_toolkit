@@ -46,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +62,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -88,16 +90,17 @@ internal fun ToolkitScreen(
     title: String,
     back: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
-    subtitle: (@Composable () -> Unit)? = null,
+    titleBadge: (@Composable () -> Unit)? = null,
+    titleOverflow: TextOverflow = TextOverflow.Ellipsis,
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy = LocalBusy.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val heading: @Composable () -> Unit = {
-        Column {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.invoke()
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = titleOverflow)
+            titleBadge?.invoke()
         }
     }
     val navigation: @Composable () -> Unit = {
@@ -271,11 +274,12 @@ internal fun ToolkitCard(
 internal fun HeroCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    contentPadding: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val body: @Composable () -> Unit = {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(Modifier.padding(contentPadding), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
     if (onClick == null) Surface(modifier.fillMaxWidth(), MaterialTheme.shapes.large, scheme.primaryContainer,
         scheme.onPrimaryContainer, content = body)
@@ -292,11 +296,15 @@ internal fun BentoStatTile(
     description: String? = null,
     meaning: Meaning = Meaning.Neutral,
     onClick: (() -> Unit)? = null,
+    badge: (@Composable () -> Unit)? = null,
     detail: @Composable ColumnScope.() -> Unit = {},
 ) {
     ToolkitCard(modifier, onClick) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (meaning == Meaning.Neutral) MaterialTheme.colorScheme.primary
-            else meaning.colors().accent)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (meaning == Meaning.Neutral) MaterialTheme.colorScheme.primary
+                else meaning.colors().accent)
+            badge?.invoke()
+        }
         Text(label, style = MaterialTheme.typography.labelLarge)
         AnimatedNumericText(value, MaterialTheme.typography.headlineMedium)
         description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -343,22 +351,27 @@ internal fun ToolkitBottomSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val busy = LocalBusy.current
-    ModalBottomSheet(
-        onDismissRequest = { if (!busy) dismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        sheetGesturesEnabled = !busy,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = horizontalPadding).padding(bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = if (horizontalPadding == 0.dp) 16.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                IconButton(onClick = dismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "关闭$title") }
+    val contentRipple = LocalRippleConfiguration.current
+    CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        ModalBottomSheet(
+            onDismissRequest = { if (!busy) dismiss() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetGesturesEnabled = !busy,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            CompositionLocalProvider(LocalRippleConfiguration provides contentRipple) {
+                val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
+                Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = horizontalPadding).padding(bottom = 16.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = if (horizontalPadding == 0.dp) 16.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                        IconButton(onClick = dismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "关闭$title") }
+                    }
+                    val body = if (footer == null) Modifier else Modifier.weight(1f, fill = false)
+                    Column(body.then(scroll).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+                    footer?.invoke(this)
+                }
             }
-            val body = if (footer == null) Modifier else Modifier.weight(1f, fill = false)
-            Column(body.then(scroll).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-            footer?.invoke(this)
         }
     }
 }
