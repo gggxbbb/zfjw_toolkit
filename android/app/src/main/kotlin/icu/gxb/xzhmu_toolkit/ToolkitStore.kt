@@ -26,6 +26,7 @@ internal const val teachingPlanKey = "teaching_plan"
 internal const val recordOverridesKey = "record_overrides"
 internal const val planOverridesKey = "plan_overrides"
 internal const val timetableFlag = "jwgpa.feature_flags.timetable"
+internal const val dynamicColorFlag = "ui.dynamic_color"
 
 internal enum class Goal(val key: String, val label: String, val default: Double) {
     TotalTarget("jwgpa.targetGPA", "总 GPA 目标", 3.0),
@@ -36,7 +37,8 @@ internal enum class Goal(val key: String, val label: String, val default: Double
 
 internal val preferenceLabels = mapOf(
     teachingPlanKey to "教学计划", recordOverridesKey to "成绩修改", planOverridesKey to "教学计划修改",
-) + Goal.entries.associate { it.key to it.label } + (timetableFlag to "课表功能开关")
+    timetableFlag to "课表功能开关", dynamicColorFlag to "系统动态配色",
+) + Goal.entries.associate { it.key to it.label }
 
 @Entity(tableName = "profiles")
 internal data class Profile(
@@ -186,6 +188,7 @@ internal data class ToolkitData(
     val timetableEnabled: Boolean,
     val terms: List<TimetableTerm>,
     val exams: List<ExamSchedule>,
+    val dynamicColorEnabled: Boolean = true,
 ) {
     val grades = recordOverrides.applyTo(rawGrades)
     val stats = if (gradeHistory.isEmpty() && grades.isEmpty()) null else computeStats(grades)
@@ -212,6 +215,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
                 stored?.takeIf { it > 0 || goal == Goal.TotalMinimum || goal == Goal.DegreeMinimum } ?: goal.default
             },
             settings.optBoolean(timetableFlag, true), dao.terms().map(StoredTerm::toTerm), dao.examSchedules(),
+            dynamicColorEnabled = settings.optBoolean(dynamicColorFlag, true),
         )
     }
 

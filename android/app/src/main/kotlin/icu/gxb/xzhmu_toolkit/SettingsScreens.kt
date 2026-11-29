@@ -1,5 +1,9 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -40,6 +44,18 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     val busy = LocalBusy.current
     Screen("设置") { padding ->
         Content(padding) {
+            if (android.os.Build.VERSION.SDK_INT >= 31) item {
+                SettingsGroup("外观与显示") {
+                    SettingsRow(
+                        title = "跟随系统动态配色",
+                        icon = androidx.compose.material.icons.Icons.Rounded.Palette,
+                        trailing = {
+                            Switch(data.dynamicColorEnabled, { model.setting(dynamicColorFlag, it) }, enabled = !busy,
+                                modifier = Modifier.semantics { contentDescription = "跟随系统动态配色" })
+                        },
+                    )
+                }
+            }
             item {
                 Section("GPA 设置") {
                     Goal.entries.forEach { goal -> Metric(goal.label, display(data.goals.getValue(goal))) }

@@ -99,7 +99,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
-    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.patrykandpatrick.vico:compose-m3:2.3.6")
     implementation("androidx.room:room-runtime:2.8.4")

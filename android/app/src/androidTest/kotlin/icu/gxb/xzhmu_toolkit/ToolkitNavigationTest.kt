@@ -1,6 +1,9 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,9 +20,16 @@ class ToolkitNavigationTest {
     fun opensHomeExamScheduleAndBackupFromRealActivity() {
         compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("同步教务数据")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("同步教务数据").assertIsDisplayed()
+        compose.onNode(hasText("首页") and hasClickAction()).assertIsSelected()
+        compose.onNodeWithText("学业").performClick()
+        compose.onNodeWithText("目标分析").performClick()
+        compose.onNodeWithText("采集教学计划").assertIsDisplayed()
         compose.onNodeWithText("日程").performClick()
-        val examTab = compose.onAllNodes(androidx.compose.ui.test.hasText("考表")).fetchSemanticsNodes()
-        if (examTab.size == 1) compose.onNodeWithText("考表").performClick()
+        compose.onNode(hasText("考表") and hasClickAction()).performClick()
+        compose.onNodeWithText("同步考表").assertIsDisplayed()
+        compose.onNode(hasText("学业") and hasClickAction()).performClick()
+        compose.onNodeWithText("采集教学计划").assertIsDisplayed()
+        compose.onNode(hasText("日程") and hasClickAction()).performClick()
         compose.onNodeWithText("同步考表").assertIsDisplayed()
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("数据与备份").performClick()

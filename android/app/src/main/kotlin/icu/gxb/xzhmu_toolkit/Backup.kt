@@ -235,11 +235,11 @@ private fun validateCourse(course: JSONObject) {
 }
 
 private fun validatePreferences(settings: JSONObject) {
-    settings.checkKeys("设置", preferenceLabels.keys)
+    settings.checkKeys("设置", preferenceLabels.keys - dynamicColorFlag, optional = listOf(dynamicColorFlag))
     for (key in preferenceLabels.keys) {
         if (settings.value(key) == null) continue
         when (key) {
-            timetableFlag -> settings.boolean(key)
+            timetableFlag, dynamicColorFlag -> settings.boolean(key)
             teachingPlanKey -> {
                 val plan = settings.getJSONObject(key)
                 plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"))

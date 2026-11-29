@@ -1,24 +1,29 @@
 package icu.gxb.xzhmu_toolkit
 
 import android.app.Application
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,10 +31,6 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,24 +61,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ToolkitTheme {
-                ToolkitApp()
+            val model: ToolkitModel = viewModel()
+            ToolkitTheme(dynamicColor = model.data?.dynamicColorEnabled ?: true) {
+                ToolkitApp(model)
             }
         }
     }
-}
-
-@Composable
-internal fun ToolkitTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val palette = when {
-        Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = palette, content = content)
 }
 
 internal class ToolkitModel(application: Application) : AndroidViewModel(application) {
@@ -94,6 +82,8 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         private set
     var selectedTerm by mutableStateOf<String?>(null)
     var selectedWeek by mutableStateOf<Int?>(null)
+    var scheduleExamTab by mutableStateOf(false)
+    var academicTargetTab by mutableStateOf(false)
 
     init {
         refresh()
@@ -141,14 +131,13 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     }
 }
 
-internal enum class Destination(val title: String, val icon: ImageVector? = null) {
-    Home("首页", Icons.Default.Home),
-    Grades("成绩", Icons.AutoMirrored.Filled.List),
-    Target("目标分析", Icons.Default.Star),
-    Schedule("日程", Icons.Default.DateRange),
+internal enum class Destination(val title: String, val icon: ImageVector? = null, val selectedIcon: ImageVector? = null) {
+    Home("首页", Icons.Outlined.Home, Icons.Rounded.Home),
+    Schedule("日程", Icons.Outlined.CalendarMonth, Icons.Rounded.DateRange),
+    Academic("学业", Icons.Outlined.School, Icons.Rounded.School),
+    Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
     Timetable("课表"),
     Exams("考表"),
-    Settings("设置", Icons.Default.Settings),
     ManageGrades("数据管理"),
     ManagePlan("数据管理"),
     Backup("数据与备份"),
@@ -163,14 +152,36 @@ internal val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error
 internal val LocalBusy = staticCompositionLocalOf { false }
 
 @Composable
-private fun ToolkitApp(model: ToolkitModel = viewModel()) {
+private fun ToolkitApp(model: ToolkitModel) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: Destination.Home.name
     val data = model.data
     val snackbar = remember { SnackbarHostState() }
-    val home = Destination.entries.filter { it.icon != null }
+    val tabs = Destination.entries.filter { it.icon != null }
+    val tabRoutes = tabs.map { it.name }.toSet()
+    fun openTab(destination: Destination) {
+        if (route == destination.name) return
+        nav.navigate(destination.name) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            restoreState = true
+            launchSingleTop = true
+        }
+    }
     val open: (Destination) -> Unit = { destination -> nav.navigate(destination.name) { launchSingleTop = true } }
+    val openFromHome: (Destination) -> Unit = { destination ->
+        when (destination) {
+            Destination.Timetable, Destination.Exams -> {
+                model.scheduleExamTab = destination == Destination.Exams
+                openTab(Destination.Schedule)
+            }
+            Destination.Academic -> {
+                model.academicTargetTab = false
+                openTab(Destination.Academic)
+            }
+            else -> open(destination)
+        }
+    }
     val back: () -> Unit = { nav.popBackStack() }
 
     LaunchedEffect(model) {
@@ -178,40 +189,47 @@ private fun ToolkitApp(model: ToolkitModel = viewModel()) {
     }
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalBusy provides model.busy) {
         Surface(Modifier.fillMaxSize()) {
-            val layout = if (data != null && home.any { it.name == route }) {
+            val layout = if (data != null && route in tabRoutes) {
                 NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
             } else NavigationSuiteType.None
             NavigationSuiteScaffold(
                 layoutType = layout,
                 navigationSuiteItems = {
-                    for (destination in home) {
+                    for (destination in tabs) {
+                        val selected = route == destination.name
                         item(
-                            selected = route == destination.name,
+                            selected = selected,
                             enabled = !model.busy,
-                            onClick = {
-                                nav.navigate(destination.name) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    restoreState = true
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = { Icon(checkNotNull(destination.icon), contentDescription = null) },
+                            onClick = { openTab(destination) },
+                            icon = { Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), contentDescription = null) },
                             label = { Text(destination.title) },
                         )
                     }
                 },
             ) {
                 Box {
-                    NavHost(nav, startDestination = Destination.Home.name) {
+                    NavHost(
+                        nav,
+                        startDestination = Destination.Home.name,
+                        enterTransition = {
+                            if (targetState.destination.route in tabRoutes) fadeIn(tween(180))
+                            else fadeIn(tween(200)) + slideInHorizontally(tween(200)) { it / 10 }
+                        },
+                        exitTransition = { fadeOut(tween(150)) },
+                        popEnterTransition = { fadeIn(tween(180)) },
+                        popExitTransition = {
+                            if (initialState.destination.route in tabRoutes) fadeOut(tween(150))
+                            else fadeOut(tween(200)) + slideOutHorizontally(tween(200)) { it / 10 }
+                        },
+                    ) {
                         composable(Destination.Home.name) {
                             if (data == null) {
                                 Screen("徐医工具箱") { padding ->
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
-                            } else HomeScreen(data, model, open)
+                            } else HomeScreen(data, model, openFromHome)
                         }
-                        composable(Destination.Grades.name) { data?.let { GradesScreen(it, open) } }
-                        composable(Destination.Target.name) { data?.let { TargetScreen(it, open) } }
+                        composable(Destination.Academic.name) { data?.let { AcademicScreen(it, model, open) } }
                         composable(Destination.Schedule.name) { data?.let { ScheduleScreen(it, model, open) } }
                         composable(Destination.Timetable.name) { data?.let { TimetableScreen(it, model, open, back) } }
                         composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }

@@ -44,11 +44,24 @@ import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
 import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
 
 @Composable
-internal fun GradesScreen(data: ToolkitData, open: (Destination) -> Unit) {
+internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
+    val target = model.academicTargetTab
+    val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val segments: @Composable () -> Unit = {
+        ChoiceBar(listOf("成绩", "目标分析"), if (target) 1 else 0) { model.academicTargetTab = it == 1 }
+    }
+    state.SaveableStateProvider(target) {
+        if (target) TargetScreen(data, open, segments) else GradesScreen(data, open, segments)
+    }
+}
+
+@Composable
+private fun GradesScreen(data: ToolkitData, open: (Destination) -> Unit, segments: @Composable () -> Unit) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     val stats = data.stats
-    Screen("成绩") { padding ->
+    Screen("学业") { padding ->
         Content(padding) {
+            item { segments() }
             if (stats == null) {
                 item {
                     EmptyContent("暂无成绩", "从教务系统采集成绩后，可查看绩点、学分和学期趋势。") {
@@ -167,7 +180,7 @@ private fun SemesterChart(points: List<Pair<String, Double>>) {
 private data class SimulationCourse(val key: String, val label: String, val score: Double)
 
 @Composable
-internal fun TargetScreen(data: ToolkitData, open: (Destination) -> Unit) {
+private fun TargetScreen(data: ToolkitData, open: (Destination) -> Unit, segments: @Composable () -> Unit) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var remainingGpa by rememberSaveable { mutableStateOf(3f) }
     var scores by rememberSaveable { mutableStateOf(hashMapOf<String, Double>()) }
@@ -197,8 +210,9 @@ internal fun TargetScreen(data: ToolkitData, open: (Destination) -> Unit) {
         if (scores.size != activeScores.size) scores = HashMap(activeScores)
     }
 
-    Screen("目标分析") { padding ->
+    Screen("学业") { padding ->
         Content(padding) {
+            item { segments() }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { open(Destination.CapturePlan) }) { Text("采集教学计划") }

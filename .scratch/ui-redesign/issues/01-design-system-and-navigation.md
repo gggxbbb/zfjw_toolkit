@@ -19,9 +19,16 @@
 
 ## 验收清单
 
-- [ ] `android/app/build.gradle.kts` 引入 `material-icons-extended`，`./gradlew testDebugUnitTest assembleDebug` 编译通过。
-- [ ] `ToolkitStore.kt` 的 `dynamicColorFlag` 已加入 `preferenceLabels`，Room Schema 未发生非预期变化，单元测试或数据库测试可验证该设置写入、备份导出与恢复。
-- [ ] `Theme.kt` 完整提供徐医蓝明暗色板、动态色切换逻辑、`LocalExtendedColors`、10 色课表柔和色板与 `tnum` 等宽数字排版。
-- [ ] `Components.kt` 提供完整的 `ModalBottomSheet` 底座、语义胶囊、Bento 磁贴、设置分组容器与空状态组件，且所有交互图标具备中文 `contentDescription`。
-- [ ] `MainActivity.kt` 完成 4-Tab 导航重组（窄屏底栏 / 宽屏侧边栏自适应），`Schedule` 与 `Academic` 内部子分段切换及首页跨 Tab 跳转可正常保存状态，转场动效流畅无闪烁。
-- [ ] `docs/adr/0002-material-you.md` 已同步更新。
+- [x] `android/app/build.gradle.kts` 引入 `material-icons-extended`，`./gradlew testDebugUnitTest assembleDebug` 编译通过。
+- [x] `ToolkitStore.kt` 的 `dynamicColorFlag` 已加入 `preferenceLabels`，Room Schema 未发生非预期变化，单元测试或数据库测试可验证该设置写入、备份导出与恢复。
+- [x] `Theme.kt` 完整提供徐医蓝明暗色板、动态色切换逻辑、`LocalExtendedColors`、10 色课表柔和色板与 `tnum` 等宽数字排版。
+- [x] `Components.kt` 提供完整的 `ModalBottomSheet` 底座、语义胶囊、Bento 磁贴、设置分组容器与空状态组件，且所有交互图标具备中文 `contentDescription`。
+- [x] `MainActivity.kt` 完成 4-Tab 导航重组（窄屏底栏 / 宽屏侧边栏自适应），`Schedule` 与 `Academic` 内部子分段切换及首页跨 Tab 跳转可正常保存状态，转场动效流畅无闪烁。
+- [x] `docs/adr/0002-material-you.md` 已同步更新。
+
+## Comments
+
+- 更新 `build.gradle.kts`、`Theme.kt`、`Components.kt`、`MainActivity.kt`、`HomeScreens.kt`、`AcademicScreens.kt` 与 `SettingsScreens.kt`，接入主题、语义色、公共组件及四个主入口。
+- 更新 `ToolkitStore.kt`、`Backup.kt`、`ToolkitDatabaseTest.kt`、`ToolkitNavigationTest.kt` 与 `docs/adr/0002-material-you.md`。
+- `gradlew.bat testDebugUnitTest assembleDebug` 通过。Android 16 模拟器通过两项设备测试，覆盖真实 Room 备份恢复及导航与分段状态。约 1280dp 宽屏通过导航复验。
+- `git diff --exit-code -- android/app/schemas` 通过。

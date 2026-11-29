@@ -134,7 +134,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
                     if (stats.failing.isNotEmpty()) {
                         Text("${stats.failing.size} 门课程未通过", color = MaterialTheme.colorScheme.error)
                     }
-                    TextButton(onClick = { open(Destination.Grades) }) { Text("查看成绩") }
+                    TextButton(onClick = { open(Destination.Academic) }) { Text("查看成绩") }
                 }
             }
             if (hasSchoolData) item {
@@ -164,12 +164,15 @@ private fun NextExam(exam: Exam, today: LocalDate, open: () -> Unit) {
 
 @Composable
 internal fun ScheduleScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
-    var exam by rememberSaveable { mutableStateOf(false) }
+    val exam = model.scheduleExamTab || !data.timetableEnabled
+    val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val choices: @Composable () -> Unit = {
-        if (data.timetableEnabled) ChoiceBar(listOf("课表", "考表"), if (exam) 1 else 0) { exam = it == 1 }
+        if (data.timetableEnabled) ChoiceBar(listOf("课表", "考表"), if (exam) 1 else 0) { model.scheduleExamTab = it == 1 }
     }
-    if (!data.timetableEnabled || exam) ExamsScreen(data, open, switchSchedule = choices)
-    else TimetableScreen(data, model, open, switchSchedule = choices)
+    state.SaveableStateProvider(exam) {
+        if (exam) ExamsScreen(data, open, switchSchedule = choices)
+        else TimetableScreen(data, model, open, switchSchedule = choices)
+    }
 }
 
 @Composable
