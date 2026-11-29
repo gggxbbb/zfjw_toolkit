@@ -25,7 +25,11 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -44,7 +48,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +66,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     val context = LocalContext.current
     val busy = LocalBusy.current
     ToolkitScreen("设置") { padding ->
-        Content(padding) {
+        Content(padding, modifier = Modifier.testTag("设置内容")) {
             item {
                 SettingsGroup("外观与显示") {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -75,6 +81,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
                     ThemePreview(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && data.dynamicColorEnabled)
                 }
             }
+            item { SyncSettings(data.syncPreferences, model) }
             item {
                 SettingsGroup("学业目标") {
                     SettingsRow("GPA 目标与最低要求", Icons.Rounded.Flag,
@@ -118,6 +125,49 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
             }
         }
     }
+}
+
+@Composable
+private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel) {
+    var chooseInterval by rememberSaveable { mutableStateOf(false) }
+    val enabled = !LocalBusy.current
+    SettingsGroup("同步与会话") {
+        SyncSettingSwitch("启动时自动静默同步", Icons.Rounded.Sync,
+            "打开应用时检查教务更新，发现变化后提醒核对", preferences.autoOnLaunch, enabled) {
+            model.setting(autoSyncOnLaunchFlag, it)
+        }
+        SettingsRow("自动同步间隔", Icons.Rounded.Schedule, syncIntervalLabel(preferences.intervalHours),
+            divider = true, enabled = preferences.autoOnLaunch && enabled,
+            onClick = { chooseInterval = true }, trailing = { SettingsArrow() })
+        SyncSettingSwitch("启动时静默刷新登录态", Icons.Rounded.Key,
+            "后台检查并刷新数字徐医会话。学校会话到期后需要重新登录。", preferences.keepSessionAlive, enabled, divider = true) {
+            model.setting(keepSessionAliveFlag, it)
+        }
+        SyncSettingSwitch("仅在 Wi-Fi 下后台联网", Icons.Rounded.Wifi,
+            "限制静默同步和会话刷新使用 Wi-Fi", preferences.wifiOnly, enabled, divider = true) {
+            model.setting(backgroundSyncWifiOnlyFlag, it)
+        }
+    }
+    if (chooseInterval) {
+        ToolkitPickerSheet("自动同步间隔", syncIntervals, ::syncIntervalLabel, { chooseInterval = false },
+            current = preferences.intervalHours) { hours -> model.setting(autoSyncIntervalHoursKey, hours) { chooseInterval = false } }
+    }
+}
+
+private fun syncIntervalLabel(hours: Int) = when (hours) {
+    0 -> "每次启动"
+    12 -> "每 12 小时（推荐）"
+    else -> "每 $hours 小时"
+}
+
+@Composable
+private fun SyncSettingSwitch(
+    label: String, icon: ImageVector, subtitle: String, checked: Boolean, enabled: Boolean,
+    divider: Boolean = false, change: (Boolean) -> Unit,
+) {
+    SettingsRow(label, icon, subtitle, divider = divider, trailing = {
+        Switch(checked, change, enabled = enabled, modifier = Modifier.semantics { contentDescription = label })
+    })
 }
 
 @Composable

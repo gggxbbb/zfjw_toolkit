@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DropdownMenu
@@ -90,6 +90,7 @@ internal fun TimetableScreen(
     data: ToolkitData,
     model: ToolkitModel,
     open: (Destination) -> Unit,
+    showSync: () -> Unit,
     back: (() -> Unit)? = null,
     switchSchedule: @Composable () -> Unit = {},
 ) {
@@ -145,15 +146,16 @@ internal fun TimetableScreen(
             comparison != null -> "课表差异"
             selected != null -> "课表快照"
             history -> "历史快照"
-            else -> "课表"
+            else -> term?.label ?: "课表"
         },
         back = if (history) closeHistory else back,
         actions = {
+            if (!history && term == null) SyncStatusButton(model, compact = true, show = showSync)
             if (!history && term != null) {
                 IconButton(onClick = { forcedDays = if (days == 5) 7 else 5 }) {
                     Icon(Icons.Rounded.CalendarViewWeek, "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图")
                 }
-                IconButton(onClick = { open(Destination.CaptureTimetable) }) { Icon(Icons.Rounded.Sync, "同步课表") }
+                SyncStatusButton(model, compact = true, show = showSync)
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "更多课表操作") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -217,7 +219,7 @@ internal fun TimetableScreen(
                     else -> {
                         item {
                             WeekControl(
-                                term, week, actualWeek, onChoose = { chooseWeek = true },
+                                term.weeks, week, actualWeek, onChoose = { chooseWeek = true },
                                 onPrevious = { model.selectedWeek = week - 1 }, onNext = { model.selectedWeek = week + 1 },
                                 onReset = { model.selectedWeek = null },
                             )
@@ -281,7 +283,7 @@ internal fun TimetableScreen(
 
 @Composable
 private fun WeekControl(
-    term: TimetableTerm, week: Int, actualWeek: Int?, onChoose: () -> Unit,
+    weeks: Int, week: Int, actualWeek: Int?, onChoose: () -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onReset: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -289,13 +291,14 @@ private fun WeekControl(
             Text("第 $week 周")
             Icon(Icons.Rounded.KeyboardArrowDown, "选择教学周", Modifier.size(18.dp))
         }
-        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(term.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterStart) {
             if (week == actualWeek) StatusPill("本周", Meaning.Info)
-            else if (actualWeek in 1..term.weeks) TextButton(onClick = onReset) { Text("回本周") }
+            else if (actualWeek in 1..weeks) TextButton(onClick = onReset, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)) {
+                Text("回本周", style = MaterialTheme.typography.labelMedium)
+            }
         }
         IconButton(onClick = onPrevious, enabled = week > 1) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "上一周") }
-        IconButton(onClick = onNext, enabled = week < term.weeks) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一周") }
+        IconButton(onClick = onNext, enabled = week < weeks) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一周") }
     }
 }
 

@@ -234,11 +234,14 @@ internal fun Meaning.colors(): MeaningColors {
     }
 }
 
+internal val statusPillHorizontalPadding = 9.dp
+internal val toolkitCardContentPadding = 16.dp
+
 @Composable
 internal fun StatusPill(label: String, meaning: Meaning = Meaning.Neutral, icon: ImageVector? = null) {
     val colors = meaning.colors()
     Surface(shape = CircleShape, color = colors.container, contentColor = colors.onContainer) {
-        Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Row(Modifier.padding(horizontal = statusPillHorizontalPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             icon?.let { Icon(it, null, Modifier.size(13.dp)) }
             Text(label, style = MaterialTheme.typography.labelMedium)
@@ -255,7 +258,7 @@ internal fun ToolkitCard(
     val scheme = MaterialTheme.colorScheme
     val border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f))
     val body: @Composable () -> Unit = {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        Column(Modifier.padding(toolkitCardContentPadding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
     val container = LocalCardContainer.current
     if (onClick == null) Surface(modifier.fillMaxWidth(), MaterialTheme.shapes.medium, container,
@@ -317,7 +320,7 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 @Composable
 internal fun SettingsRow(
     title: String, icon: ImageVector, subtitle: String? = null, divider: Boolean = false,
-    onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
 ) {
     val row: @Composable () -> Unit = {
         if (divider) HorizontalDivider(Modifier.padding(start = 56.dp, end = 16.dp))
@@ -329,7 +332,8 @@ internal fun SettingsRow(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    if (onClick == null) row() else Surface(onClick = onClick, color = Color.Transparent, content = row)
+    if (onClick == null) row() else Surface(onClick = onClick, enabled = enabled, color = Color.Transparent,
+        modifier = Modifier.semantics { contentDescription = title }, content = row)
 }
 
 @Composable

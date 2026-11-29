@@ -56,6 +56,7 @@ import java.util.Locale
 
 private val shortTime = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val shortDate = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
+internal fun homeDateTitle(date: LocalDate) = "${date.format(shortDate)} · ${weekdays[date.dayOfWeek.value - 1]}"
 
 private fun relativeDate(date: LocalDateTime, today: LocalDate): String {
     val day = when (date.toLocalDate()) {
@@ -72,7 +73,7 @@ private data class CampusClass(val date: LocalDate, val session: ClassSession) {
 }
 
 @Composable
-internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
+internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
     val now by produceState(LocalDateTime.now(campusZone)) {
         while (true) {
             delay(15_000)
@@ -114,6 +115,8 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     val remainingToday = upcomingClasses.filter { it !== nextClass && it.date == today && it.ends > now }
     val hasSchoolData = data.stats != null || data.plan != null || data.terms.isNotEmpty() || data.exams.isNotEmpty()
     var course by remember { mutableStateOf<ClassSession?>(null) }
+    var dismissedAt by rememberSaveable { mutableStateOf<Long?>(null) }
+    val pending = model.pendingSync
     val focus: @Composable () -> Unit = {
         nextClass?.let { UpcomingClassCard(it, now) { course = it.session } }
         if (remainingToday.isNotEmpty()) {
@@ -154,23 +157,17 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
         }
     }
     ToolkitScreen(
-        title = "徐医工具箱",
-        subtitle = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) }
-                Text("${today.format(shortDate)} · ${weekdays[today.dayOfWeek.value - 1]}",
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        actions = {
-            IconButton(onClick = { open(Destination.Sync) }, enabled = !LocalBusy.current) {
-                Icon(Icons.Rounded.Sync, "同步教务数据")
-            }
-        },
+        title = homeDateTitle(today),
+        subtitle = { term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) } },
+        actions = { SyncStatusButton(model, show = showSync) },
     ) { padding ->
         BoxWithConstraints {
             val wide = maxWidth >= 840.dp
             Content(padding, maxWidth = if (wide) 1120.dp else 840.dp) {
+                if (pending != null) item {
+                    PendingSyncNotice(pending, dismissedAt != pending.capturedAt,
+                        { dismissedAt = pending.capturedAt }, { open(Destination.SyncReview) })
+                }
                 if (!hasSchoolData) item {
                     EmptyStateCard("连接数字徐医", "登录后可在这里查看自己的教务数据。", Icons.Rounded.School,
                         preview = { Text("离线课表 · 考表倒计时 · 绩点分析", style = MaterialTheme.typography.labelMedium) }) {
@@ -283,22 +280,24 @@ private fun HomeGpaTile(label: String, gpa: Double?, target: Double, modifier: M
 }
 
 @Composable
-internal fun ScheduleScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
+internal fun ScheduleScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
     val exam = model.scheduleExamTab
     val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val choices: @Composable () -> Unit = {
         ChoiceBar(listOf("课表", "考表"), if (exam) 1 else 0) { model.scheduleExamTab = it == 1 }
     }
     state.SaveableStateProvider(exam) {
-        if (exam) ExamsScreen(data, open, switchSchedule = choices)
-        else TimetableScreen(data, model, open, switchSchedule = choices)
+        if (exam) ExamsScreen(data, model, open, showSync, switchSchedule = choices)
+        else TimetableScreen(data, model, open, showSync, switchSchedule = choices)
     }
 }
 
 @Composable
 internal fun ExamsScreen(
     data: ToolkitData,
+    model: ToolkitModel,
     open: (Destination) -> Unit,
+    showSync: () -> Unit,
     back: (() -> Unit)? = null,
     switchSchedule: @Composable () -> Unit = {},
 ) {
@@ -318,7 +317,7 @@ internal fun ExamsScreen(
     val past = exams.filter { it.end?.let { end -> end <= now } == true }
     val pending = exams.filter { it.start == null }
     ToolkitScreen("考表", back, actions = {
-        if (schedule != null) IconButton(onClick = { open(Destination.CaptureExams) }) { Icon(Icons.Rounded.Sync, "同步考表") }
+        SyncStatusButton(model, compact = true, show = showSync)
     }) { padding ->
         Content(padding, modifier = Modifier.testTag("考表内容")) {
             item { switchSchedule() }

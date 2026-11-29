@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,13 +143,10 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                     })
                 }
                 val now = Instant.now().epochSecond
-                val compared = if (!outcome.needsAuth) outcome.batch?.let { batch ->
-                    withContext(Dispatchers.IO) { store.inspectSilentCapture(batch, now, outcome.issues) }
-                } else null
-                pendingSync = compared?.pending
+                if (!outcome.needsAuth) outcome.batch?.let { checkCapturedUpdates(it, now, outcome.issues) }
                 val status = when {
                     outcome.needsAuth -> SyncIndicatorStatus.NeedsAuth
-                    pendingSync != null -> SyncIndicatorStatus.PendingReview
+                    outcome.batch != null -> backgroundSync.status
                     outcome.issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
                     capturing -> SyncIndicatorStatus.UpToDate
                     else -> SyncIndicatorStatus.Idle
@@ -161,10 +160,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                     },
                     sessionCheckedAt = if (outcome.sessionVerified || outcome.needsAuth) now else backgroundSync.sessionCheckedAt,
                     lastSuccessAt = if (status == SyncIndicatorStatus.UpToDate) now else backgroundSync.lastSuccessAt,
-                    modules = if (capturing) backgroundSync.modules.map { module ->
-                        val summary = compared?.summaries?.get(module.kind)
-                        if (summary == null) module else module.copy(checkedAt = now, summary = summary)
-                    } else previousModules,
+                    modules = if (capturing) backgroundSync.modules else previousModules,
                     issues = outcome.issues,
                 )
                 if (status == SyncIndicatorStatus.UpToDate) {
@@ -183,6 +179,23 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true && pendingSync == null
+
+    suspend fun checkCapturedUpdates(batch: CaptureBatch, checkedAt: Long, issues: List<String>) {
+        val comparison = withContext(Dispatchers.IO) { store.inspectSilentCapture(batch, checkedAt, issues) }
+        pendingSync = comparison.pending
+        backgroundSync = backgroundSync.copy(
+            status = when {
+                comparison.pending != null -> SyncIndicatorStatus.PendingReview
+                issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
+                else -> SyncIndicatorStatus.UpToDate
+            },
+            modules = backgroundSync.modules.map { module ->
+                val summary = comparison.summaries[module.kind]
+                if (summary == null) module else module.copy(status = SyncStep.Complete, checkedAt = checkedAt, summary = summary)
+            },
+            issues = issues,
+        )
+    }
 
     fun cancelBackgroundSync() {
         backgroundJob?.cancel()
@@ -309,6 +322,8 @@ private fun ToolkitApp(model: ToolkitModel) {
     val route = entry?.destination?.route ?: Destination.Home.name
     val data = model.data
     val snackbar = remember { SnackbarHostState() }
+    var syncSheet by rememberSaveable { mutableStateOf(false) }
+    val showSync = { syncSheet = true }
     val tabs = Destination.entries.filter { it.icon != null }
     val tabRoutes = tabs.map { it.name }.toSet()
     fun openTab(destination: Destination) {
@@ -379,15 +394,15 @@ private fun ToolkitApp(model: ToolkitModel) {
                     ) {
                         composable(Destination.Home.name) {
                             if (data == null) {
-                                ToolkitScreen("徐医工具箱") { padding ->
+                                ToolkitScreen(homeDateTitle(LocalDate.now(campusZone))) { padding ->
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
-                            } else HomeScreen(data, model, openFromHome)
+                            } else HomeScreen(data, model, openFromHome, showSync)
                         }
-                        composable(Destination.Academic.name) { data?.let { AcademicScreen(it, model, open) } }
-                        composable(Destination.Schedule.name) { data?.let { ScheduleScreen(it, model, open) } }
-                        composable(Destination.Timetable.name) { data?.let { TimetableScreen(it, model, open, back) } }
-                        composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
+                        composable(Destination.Academic.name) { data?.let { AcademicScreen(it, model, open, showSync) } }
+                        composable(Destination.Schedule.name) { data?.let { ScheduleScreen(it, model, open, showSync) } }
+                        composable(Destination.Timetable.name) { data?.let { TimetableScreen(it, model, open, showSync, back) } }
+                        composable(Destination.Exams.name) { data?.let { ExamsScreen(it, model, open, showSync, back) } }
                         composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open) } }
                         composable(Destination.ManageGrades.name) { data?.let { ManagementScreen(it, model, false, back) } }
                         composable(Destination.ManagePlan.name) { data?.let { ManagementScreen(it, model, true, back) } }
@@ -401,6 +416,10 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.SyncReview.name) { PendingCaptureReviewScreen(model, open, back) }
                     }
                     BackHandler(enabled = model.busy) {}
+                    if (syncSheet) SyncStatusSheet(model, { syncSheet = false }) { destination ->
+                        syncSheet = false
+                        if (destination == Destination.Settings) openTab(destination) else open(destination)
+                    }
                 }
             }
         }

@@ -5,8 +5,11 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
@@ -33,7 +36,8 @@ class ToolkitNavigationTest {
         compose.onNode(hasText("日程") and hasClickAction()).performClick()
         compose.onNodeWithText("同步考表").assertIsDisplayed()
         compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("数据与备份").performClick()
+        compose.onNodeWithTag("设置内容").performScrollToNode(hasText("数据与备份"))
+        compose.onNodeWithText("数据与备份").performScrollTo().performClick()
         compose.onNodeWithText("导出完整备份").assertIsDisplayed()
     }
 }

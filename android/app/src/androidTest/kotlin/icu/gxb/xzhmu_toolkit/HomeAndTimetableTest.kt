@@ -1,6 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -22,6 +23,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -78,9 +80,15 @@ class HomeAndTimetableTest {
                 }
                 compose.onNode(hasText("日程") and hasClickAction()).performClick()
                 waitFor("节次")
+                compose.onNodeWithText("2026 学年第一学期").assertIsDisplayed()
                 compose.onNodeWithText("08:00").assertIsDisplayed()
+                val currentWeek = compose.onNodeWithText("本周", useUnmergedTree = true).getUnclippedBoundsInRoot()
                 compose.onNodeWithContentDescription("选择教学周").performClick()
                 compose.onNodeWithText("第 3 周").performClick()
+                val returnWeek = compose.onNodeWithText("回本周", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertEquals((currentWeek.top.value + currentWeek.bottom.value) / 2,
+                    (returnWeek.top.value + returnWeek.bottom.value) / 2, 1f)
+                assertEquals((currentWeek.bottom - currentWeek.top).value, (returnWeek.bottom - returnWeek.top).value, 1f)
                 compose.onNodeWithContentDescription("当前 5 天视图，切换为 7 天视图").assertIsDisplayed().performClick()
                 compose.onNode(hasText("周六") and hasAnyAncestor(hasTestTag("第 3 周课表"))).assertIsDisplayed()
                 captureReviewScreen("polish-week-seven")

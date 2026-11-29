@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -52,13 +51,11 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
+internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showSync: () -> Unit) {
     val target = model.academicTargetTab
     val state = rememberSaveableStateHolder()
     ToolkitScreen("学业", actions = {
-        IconButton(onClick = { open(if (target) Destination.CapturePlan else Destination.CaptureGrades) }) {
-            Icon(Icons.Rounded.CloudDownload, if (target) "采集教学计划" else "采集成绩")
-        }
+        SyncStatusButton(model, compact = true, show = showSync)
         IconButton(onClick = { open(if (target) Destination.ManagePlan else Destination.ManageGrades) }) {
             Icon(Icons.Rounded.Storage, "数据管理")
         }
