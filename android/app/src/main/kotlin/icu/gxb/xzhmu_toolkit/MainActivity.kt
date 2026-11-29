@@ -2,6 +2,7 @@ package icu.gxb.xzhmu_toolkit
 
 import android.app.Application
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -55,6 +56,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +86,21 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     var selectedWeek by mutableStateOf<Int?>(null)
     var scheduleExamTab by mutableStateOf(false)
     var academicTargetTab by mutableStateOf(false)
+    var backgroundSync by mutableStateOf(BackgroundSyncState())
+        private set
+    private val startupSyncScheduler = StartupSyncScheduler()
+
+    fun planStartupSync(): StartupSyncDecision {
+        val settings = data?.syncPreferences ?: return StartupSyncDecision.NothingDue
+        val environment = SyncEnvironment.read(getApplication())
+        return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, SystemClock.elapsedRealtime()).also {
+            backgroundSync = when (it) {
+                StartupSyncDecision.NoCookie -> backgroundSync.copy(status = SyncIndicatorStatus.Idle, session = SessionHealth.NotSignedIn)
+                StartupSyncDecision.Offline -> backgroundSync.copy(status = SyncIndicatorStatus.Offline)
+                else -> backgroundSync
+            }
+        }
+    }
 
     init {
         refresh()

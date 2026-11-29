@@ -26,6 +26,7 @@ internal enum class BackupTable(val section: String, val label: String, val fiel
 
 internal val timestamps = setOf("createdAt", "capturedAt", "checkedAt")
 private const val backupFormat = "xzhmu-toolkit-backup"
+private const val backupVersion = 2
 private val strictJson = GsonBuilder().setStrictness(Strictness.STRICT).create()
 private val backupDatePattern = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})?""")
 
@@ -56,7 +57,7 @@ internal class BackupDocument private constructor(private val root: JSONObject) 
 
     companion object {
         fun create(data: JSONObject): BackupDocument = BackupDocument(jsonObject(
-            "format" to backupFormat, "version" to 1, "exportedAt" to
+            "format" to backupFormat, "version" to backupVersion, "exportedAt" to
                 Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).toString(),
             "appVersion" to BuildConfig.VERSION_NAME, "data" to data,
         ))
@@ -66,7 +67,7 @@ internal class BackupDocument private constructor(private val root: JSONObject) 
             require(parsed?.isJsonObject == true) { "备份必须为 JSON 对象" }
             val root = JSONObject(parsed.toString())
             require(root.value("format") == backupFormat) { "文件格式须为徐医工具箱完整备份" }
-            root.integer("version", 1..1)
+            root.integer("version", backupVersion..backupVersion)
             backupDate(root.string("exportedAt", nonempty = true))
             root.string("appVersion", nonempty = true)
             val data = root.getJSONObject("data")
@@ -235,12 +236,16 @@ private fun validateCourse(course: JSONObject) {
 }
 
 private fun validatePreferences(settings: JSONObject) {
-    settings.checkKeys("设置", preferenceLabels.keys - dynamicColorFlag,
-        optional = listOf(dynamicColorFlag, "jwgpa.feature_flags.timetable"))
+    settings.checkKeys("设置", preferenceLabels.keys)
     for (key in preferenceLabels.keys) {
         if (settings.value(key) == null) continue
         when (key) {
-            dynamicColorFlag -> settings.boolean(key)
+            dynamicColorFlag, autoSyncOnLaunchFlag, keepSessionAliveFlag, backgroundSyncWifiOnlyFlag -> settings.boolean(key)
+            autoSyncIntervalHoursKey -> require(settings.integer(key, 0..24) in syncIntervals) { "自动同步间隔无效" }
+            lastSilentSyncAtKey -> {
+                val value = settings.value(key)
+                require(value is Int && value >= 0 || value is Long && value >= 0) { "最近一次静默检查须为非负整数" }
+            }
             teachingPlanKey -> {
                 val plan = settings.getJSONObject(key)
                 plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"))

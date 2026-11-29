@@ -22,8 +22,8 @@ class ToolkitDatabaseTest {
         val database = Room.databaseBuilder(context, ToolkitDatabase::class.java, databaseName).build()
         try {
             val store = ToolkitStore(database)
-            val retiredFlag = "jwgpa.feature_flags.timetable"
             assertTrue(store.load().dynamicColorEnabled)
+            assertEquals(SyncPreferences(), store.load().syncPreferences)
             val grade = CourseRecord(kch = "1", kcmc = "采集成绩", xf = "4", bfzcj = "90")
             val edited = RecordPatch(grade.recordKey, false, mapOf("bfzcj" to "95"))
             val term = "2026/3"
@@ -33,8 +33,15 @@ class ToolkitDatabaseTest {
             val first = Exam("1", "考试", "2027-01-08(09:00-11:00)", "考场", "西校区", "", "", "")
             store.saveGrades("webview", listOf(grade))
             store.setSetting(recordOverridesKey, RecordOverrides(listOf(edited)).toJson())
-            database.dao().putSetting(Setting(retiredFlag, "[false]"))
             store.setSetting(dynamicColorFlag, false)
+            val checkedAt = 1795934503L
+            store.setSetting(autoSyncOnLaunchFlag, true)
+            store.setSetting(autoSyncIntervalHoursKey, 6)
+            store.setSetting(keepSessionAliveFlag, true)
+            store.setSetting(backgroundSyncWifiOnlyFlag, true)
+            store.setSetting(lastSilentSyncAtKey, checkedAt)
+            val expected = SyncPreferences(true, 6, true, true, checkedAt)
+            assertEquals(expected, store.load().syncPreferences)
             assertFalse(store.load().dynamicColorEnabled)
             store.saveTimetable(capture, date, 16, null)
             val currentId = store.latestTimetable(term)!!.id
@@ -43,25 +50,26 @@ class ToolkitDatabaseTest {
             store.saveExams(ExamCapture(term, capture.label, listOf(first)))
             val backup = BackupDocument.parse(store.exportBackup().encode())
             assertFalse(backup.data.getJSONObject("preferences").getBoolean(dynamicColorFlag))
-            assertFalse(backup.data.getJSONObject("preferences").has(retiredFlag))
-            val legacy = org.json.JSONObject(backup.encode())
-            legacy.getJSONObject("data").getJSONObject("preferences").apply {
-                remove(dynamicColorFlag)
-                put(retiredFlag, false)
-            }
-            assertTrue(store.previewBackup(BackupDocument.parse(legacy.toString())).conflicts.isEmpty())
-            legacy.getJSONObject("data").getJSONObject("preferences").put(dynamicColorFlag, false)
+            assertEquals(checkedAt, backup.data.getJSONObject("preferences").getLong(lastSilentSyncAtKey))
+            val invalid = org.json.JSONObject(backup.encode())
+            invalid.getJSONObject("data").getJSONObject("preferences").put(autoSyncIntervalHoursKey, 8)
+            assertThrows(IllegalArgumentException::class.java) { BackupDocument.parse(invalid.toString()) }
             val repeat = store.previewBackup(backup)
             assertTrue(repeat.conflicts.isEmpty())
             assertEquals(1, repeat.skipped.getValue(BackupTable.Exams))
             store.saveExams(ExamCapture(term, capture.label, emptyList()))
             store.setSetting(dynamicColorFlag, true)
+            store.setSetting(autoSyncOnLaunchFlag, false)
+            store.setSetting(autoSyncIntervalHoursKey, 24)
+            store.setSetting(keepSessionAliveFlag, false)
+            store.setSetting(backgroundSyncWifiOnlyFlag, false)
+            store.setSetting(lastSilentSyncAtKey, 0L)
             assertTrue(store.load().dynamicColorEnabled)
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { store.restoreBackup(repeat, false) }
             }
             assertTrue(store.load().exams.single().exams.isEmpty())
-            val replacement = store.previewBackup(BackupDocument.parse(legacy.toString()))
+            val replacement = store.previewBackup(backup)
             assertFalse(replacement.conflicts.isEmpty())
             store.restoreBackup(replacement, true)
             val restored = store.load()
@@ -71,6 +79,7 @@ class ToolkitDatabaseTest {
             assertEquals(first, restored.exams.single().exams.single())
             assertEquals(session, store.latestTimetable(term)?.sessions?.single())
             assertFalse(restored.dynamicColorEnabled)
+            assertEquals(expected, restored.syncPreferences)
         } finally {
             database.close()
             context.deleteDatabase(databaseName)

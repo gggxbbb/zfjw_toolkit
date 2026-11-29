@@ -70,10 +70,10 @@ import org.json.JSONTokener
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 
-private const val portalUrl = "https://ehall.xzhmu.edu.cn/"
+internal const val portalUrl = "https://ehall.xzhmu.edu.cn/"
 private const val portalHost = "ehall.xzhmu.edu.cn"
-private const val authHost = "authserver.xzhmu.edu.cn"
-private const val academicHost = "jwpt.xzhmu.edu.cn"
+internal const val authHost = "authserver.xzhmu.edu.cn"
+internal const val academicHost = "jwpt.xzhmu.edu.cn"
 private const val channelName = "toolkitCapture"
 
 internal enum class CaptureKind(val label: String, val path: String, val menu: String, val script: String) {
@@ -104,7 +104,7 @@ internal data class TimetableReview(
 )
 
 private enum class BrowserStage { Idle, Fetching, Portal, Review, Failed }
-private enum class SyncStep(val text: String, val meaning: Meaning) {
+internal enum class SyncStep(val text: String, val meaning: Meaning) {
     Pending("待开始", Meaning.Neutral), Active("进行中", Meaning.Info),
     Complete("已完成", Meaning.Success), Skipped("已跳过", Meaning.Warning),
 }
