@@ -9,6 +9,16 @@ plugins {
     id("androidx.room")
 }
 
+val versionProperties = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val appVersionName = checkNotNull(versionProperties.getProperty("versionName")?.takeIf(String::isNotBlank)) {
+    "android/version.properties must define versionName"
+}
+val appVersionCode = checkNotNull(versionProperties.getProperty("versionCode")?.toIntOrNull()?.takeIf { it > 0 }) {
+    "android/version.properties must define a positive integer versionCode"
+}
+
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
@@ -38,8 +48,8 @@ android {
         applicationId = "icu.gxb.xzhmu_toolkit"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "2.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_COMMIT", "\"\"")
         buildConfigField("String", "BUILD_TIME_UTC", "\"\"")
@@ -106,6 +116,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.4")
     implementation("org.jsoup:jsoup:1.21.2")
     implementation("com.google.code.gson:gson:2.13.2")
+    implementation("com.github.zafarkhaja:java-semver:0.10.2")
     implementation("org.apache.commons:commons-csv:1.14.1")
     implementation("commons-io:commons-io:2.20.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")

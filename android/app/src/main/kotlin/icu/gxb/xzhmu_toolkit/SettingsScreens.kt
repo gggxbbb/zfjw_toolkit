@@ -30,8 +30,10 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,12 +62,16 @@ import androidx.compose.ui.unit.dp
 import org.apache.commons.io.input.BoundedInputStream
 import java.nio.ByteBuffer
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, back: () -> Unit) {
     var editGoals by rememberSaveable { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<ReleaseUpdate.Available?>(null) }
     val context = LocalContext.current
     val busy = LocalBusy.current
+    val scope = rememberCoroutineScope()
     ToolkitScreen("设置", back) { padding ->
         Content(padding, modifier = Modifier.testTag("设置内容")) {
             item {
@@ -98,13 +105,45 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
             item {
                 SettingsGroup("关于") {
                     AppBadge()
+                    SettingsRow("检查更新", Icons.Rounded.Sync, divider = true, enabled = !checkingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            scope.launch {
+                                try {
+                                    when (val update = checkReleaseUpdate(BuildConfig.VERSION_NAME)) {
+                                        is ReleaseUpdate.Available -> availableUpdate = update
+                                        is ReleaseUpdate.Message -> model.message(update.text)
+                                    }
+                                } finally {
+                                    checkingUpdate = false
+                                }
+                            }
+                        }, trailing = {
+                            if (checkingUpdate) CircularProgressIndicator(Modifier.size(18.dp).semantics {
+                                contentDescription = "正在检查更新"
+                            }, strokeWidth = 2.dp) else SettingsArrow()
+                        })
                     SettingsRow("源代码", Icons.AutoMirrored.Rounded.OpenInNew, divider = true,
-                        onClick = { openProjectLink(context, model, "") })
+                        onClick = { openProjectLink(context, model, projectUrl) })
                     SettingsRow("版本发布", Icons.AutoMirrored.Rounded.OpenInNew, divider = true,
-                        onClick = { openProjectLink(context, model, "/releases") })
+                        onClick = { openProjectLink(context, model, "$projectUrl/releases") })
                 }
             }
         }
+    }
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("有新版本") },
+            text = { Text("当前版本 ${BuildConfig.VERSION_NAME}，最新版本 ${update.version}") },
+            dismissButton = { TextButton(onClick = { availableUpdate = null }) { Text("稍后") } },
+            confirmButton = {
+                Button(onClick = {
+                    availableUpdate = null
+                    openProjectLink(context, model, update.url)
+                }) { Text("查看发布") }
+            },
+        )
     }
     if (editGoals) {
         val initial = Goal.entries.map { display(data.goals.getValue(it)) }
@@ -208,10 +247,9 @@ private fun AppBadge() {
     }
 }
 
-private fun openProjectLink(context: Context, model: ToolkitModel, path: String) {
-    val url = Uri.parse("https://github.com/gggxbbb/zfjw_toolkit$path")
+private fun openProjectLink(context: Context, model: ToolkitModel, url: String) {
     try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url))
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (_: android.content.ActivityNotFoundException) {
         model.message("请安装浏览器后打开链接")
     }

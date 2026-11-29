@@ -3,55 +3,165 @@ name: Android CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: android
+concurrency:
+  group: android-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-      - run: sdkmanager 'platforms;android-36'
-      - run: bash ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;35.0.0
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          validate-wrappers: true
+      - name: Build APKs, run unit tests and check lint
+        working-directory: android
+        run: bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+      - name: Verify Room schema
+        run: git diff --exit-code -- android/app/schemas
+
+  capture-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: android/app/src/test/javascript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: android/app/src/test/javascript/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
 
   release-apk:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
-    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    needs: [test, capture-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - run: sdkmanager 'platforms;android-36'
+          persist-credentials: false
       - name: Restore Android signing key
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" ||
+                -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              echo '::error::Android release signing secrets are missing.'
+              exit 1
+            fi
+            echo '::notice::Signing secrets are missing. Skipping the optional main-branch release APK.'
+            exit 0
+          fi
+          umask 077
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.jks
           printf 'storeFile=app/release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" > key.properties
-      - run: bash ./gradlew :app:assembleRelease
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          echo 'configured=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          packages: platform-tools platforms;android-36 build-tools;35.0.0 build-tools;36.0.0
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          validate-wrappers: true
+      - name: Build the signed APK
+        if: steps.signing.outputs.configured == 'true'
+        run: bash ./gradlew :app:assembleRelease
+      - name: Remove local signing files
+        if: always()
+        run: rm -f app/release.jks key.properties
+      - name: Verify the APK and release version
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          APK: app/build/outputs/apk/release/app-release.apk
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          version=$(apkanalyzer manifest version-name "$APK")
+          # SemVer 2.0.0 requires canonical numbers, including in pre-release identifiers.
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)"
+          semver="^$number\.$number\.$number(-$identifier(\.$identifier)*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$"
+          if [[ ! "$version" =~ $semver || ( "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ) ]]; then
+            echo '::error::The APK version must be a valid SemVer and match the release tag.'
+            exit 1
+          fi
+          artifact="xzhmu-toolkit-$version.apk"
+          mkdir -p dist
+          cp "$APK" "dist/$artifact"
+          cd dist
+          sha256sum "$artifact" > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.signing.outputs.configured == 'true'
         with:
           name: xzhmu-toolkit-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/dist/
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release-apk
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xzhmu-toolkit-release-apk
+          path: dist
+      - name: Publish the verified tag and APK
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS
+          version=${GITHUB_REF_NAME#v}
+          precedence=${version%%+*}
+          arguments=(--verify-tag --generate-notes)
+          if [[ "$precedence" == *-* ]]; then
+            arguments+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" "xzhmu-toolkit-$version.apk" SHA256SUMS "${arguments[@]}"
