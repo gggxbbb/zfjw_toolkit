@@ -75,7 +75,7 @@ private fun GradesScreen(
     var failingOnly by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     var plansExpanded by rememberSaveable { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<CourseRecord?>(null) }
+    var selected by remember { mutableStateOf<GradeListEntry?>(null) }
     var correcting by remember { mutableStateOf(false) }
     var hiding by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -90,11 +90,12 @@ private fun GradesScreen(
     val realSemesters = remember(stats) { stats.semesters(false).toMap() }
     val matchingTerm = query.trim()
     val filtering = matchingTerm.isNotEmpty() || degreeOnly || failingOnly
-    val records = remember(data.grades, degreeOnly, failingOnly, matchingTerm) {
-        data.grades.filter {
-            (!degreeOnly || it.degree) && (!failingOnly || (!it.exempt && !it.passed)) &&
-                (it.name.contains(matchingTerm, ignoreCase = true) || it.key.contains(matchingTerm, ignoreCase = true))
-        }.sortedByDescending(CourseRecord::semesterOrder).groupBy(CourseRecord::semester)
+    val records = remember(data.grades, stats.selectedAttemptIndices, degreeOnly, failingOnly, matchingTerm) {
+        data.grades.mapIndexedNotNull { index, record ->
+            val matches = (!degreeOnly || record.degree) && (!failingOnly || (!record.exempt && !record.passed)) &&
+                (record.name.contains(matchingTerm, ignoreCase = true) || record.key.contains(matchingTerm, ignoreCase = true))
+            if (matches) GradeListEntry(record, superseded = index !in stats.selectedAttemptIndices) else null
+        }.sortedByDescending { it.record.semesterOrder }.groupBy { it.record.semester }
     }
     val pending = remember(planned, stats, degreeOnly, matchingTerm) {
         planned.filter { (!degreeOnly || isDegreePlannedCourse(stats, it)) &&
@@ -170,8 +171,8 @@ private fun GradesScreen(
                     }
                 }
                 if (isExpanded) items(entries.size) { index ->
-                    val record = entries[index]
-                    GradeRecordRow(record) { focus.clearFocus(); selected = record }
+                    val entry = entries[index]
+                    GradeRecordRow(entry) { focus.clearFocus(); selected = entry }
                 }
             }
             if (stats.failing.isNotEmpty()) item { GradeWarnings("不及格课程", stats.failing, Meaning.Danger, Icons.Rounded.ErrorOutline) }
@@ -179,7 +180,7 @@ private fun GradesScreen(
             if (stats.exempt.isNotEmpty()) item { GradeWarnings("免修课程", stats.exempt, Meaning.Info, Icons.Rounded.Info) }
         }
     }
-    selected?.let { record ->
+    selected?.let { (record, superseded) ->
         val raw = data.rawGrades.firstOrNull { it.recordKey == record.recordKey }
         val patch = data.recordOverrides.patches.firstOrNull { it.key == record.recordKey }
         val close = { correcting = false; hiding = false; selected = null }
@@ -197,7 +198,7 @@ private fun GradesScreen(
         }) {
             Heading(record.name)
             Text(listOf(record.key, record.semester).filter(String::isNotBlank).joinToString(" · "))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { GradeBadges(record) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { GradeBadges(record, superseded) }
             DetailValue("成绩", record.cj ?: display(record.score, 1))
             if (!record.bfzcj.isNullOrBlank() && record.bfzcj != record.cj) DetailValue("百分制成绩", record.bfzcj)
             DetailValue("绩点", display(record.gradePoint))
@@ -351,13 +352,18 @@ private fun Distribution(counts: List<Int>, degreeOnly: Boolean, toggle: () -> U
     }
 }
 
+private data class GradeListEntry(val record: CourseRecord, val superseded: Boolean)
+
 @Composable
-private fun GradeRecordRow(record: CourseRecord, open: () -> Unit) {
+private fun GradeRecordRow(entry: GradeListEntry, open: () -> Unit) {
+    val (record, superseded) = entry
     ToolkitCard(Modifier.semantics { contentDescription = "查看${record.name}成绩详情" }, onClick = open) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(record.name, style = MaterialTheme.typography.titleMedium)
-                if (record.degree || record.exempt) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { GradeBadges(record) }
+                if (record.degree || record.exempt || superseded) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { GradeBadges(record, superseded) }
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 val meaning = when {
@@ -375,9 +381,10 @@ private fun GradeRecordRow(record: CourseRecord, open: () -> Unit) {
 }
 
 @Composable
-private fun GradeBadges(record: CourseRecord) {
+private fun GradeBadges(record: CourseRecord, superseded: Boolean) {
     if (record.degree) StatusPill("学位", Meaning.Info)
     if (record.exempt) StatusPill("免修", Meaning.Neutral)
+    if (superseded) StatusPill("未计入统计")
 }
 
 @Composable

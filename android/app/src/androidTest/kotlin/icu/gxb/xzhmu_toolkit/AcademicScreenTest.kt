@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -137,6 +138,49 @@ class AcademicScreenTest {
                 compose.onNodeWithText("查看已隐藏").performSemanticsAction(SemanticsActions.OnClick) { it() }
                 compose.onNodeWithContentDescription("筛选已隐藏").assertIsSelected()
                 compose.onNodeWithText("临床技能").assertIsDisplayed()
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun labelsSupersededGradeInListAndDetailsAndKeepsLabelWhenFiltered() {
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val store = ToolkitStore(database)
+            val before = runBlocking { store.exportBackup() }
+            try {
+                val initial = CourseRecord(kch = "RET01", kcmc = "生理学", xf = "3", cj = "55",
+                    xnm = "2024", xqm = "1", xnmmc = "2024-2025", xqmmc = "1")
+                runBlocking { store.saveGrades("manual", listOf(initial.copy(cj = "90"), initial)) }
+                reload()
+                compose.onNodeWithContentDescription("成绩").performClick()
+                waitFor("总 GPA")
+
+                val list = compose.onNodeWithTag("成绩内容")
+                val gradeRow = hasContentDescription("查看生理学成绩详情")
+                val initialRow = gradeRow and hasText("55")
+                val retakeRow = gradeRow and hasText("90")
+                val label = hasText("未计入统计")
+                list.performScrollToNode(retakeRow)
+                val retakeNode = compose.onNode(retakeRow)
+                bringAboveDock(list, retakeNode)
+                retakeNode.assertIsDisplayed().assert(!label)
+
+                list.performScrollToNode(initialRow)
+                val initialNode = compose.onNode(initialRow)
+                bringAboveDock(list, initialNode)
+                initialNode.assertIsDisplayed().assert(label)
+
+                scroll("成绩内容", "不及格")
+                compose.onNodeWithText("不及格").performSemanticsAction(SemanticsActions.OnClick) { it() }.assertIsSelected()
+                list.performScrollToNode(initialRow)
+                bringAboveDock(list, initialNode)
+                initialNode.assertIsDisplayed().assert(label).performClick()
+                compose.onNode(label and !gradeRow).assertIsDisplayed()
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }

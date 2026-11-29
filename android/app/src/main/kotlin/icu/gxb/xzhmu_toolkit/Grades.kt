@@ -71,6 +71,7 @@ internal fun aggregate(records: List<CourseRecord>): GradeAggregate {
 internal data class GradeStats(
     val attempts: Int, val rows: List<CourseRecord>, val exempt: List<CourseRecord>,
     val all: GradeAggregate, val degree: GradeAggregate,
+    val selectedAttemptIndices: Set<Int>,
 ) {
     val failing get() = rows.filterNot(CourseRecord::passed)
     val suspicious get() = rows.filter { row -> row.score?.let { it < 10 } == true }
@@ -81,19 +82,19 @@ internal data class GradeStats(
 }
 
 internal fun computeStats(records: List<CourseRecord>): GradeStats {
-    val best = linkedMapOf<String, CourseRecord>()
-    for (record in records) {
-        val previous = best[record.key]
+    val best = linkedMapOf<String, Int>()
+    for ((index, record) in records.withIndex()) {
+        val previous = best[record.key]?.let(records::get)
         val score = record.score
         val previousScore = previous?.score
         if (previous == null || (record.exempt && !previous.exempt) ||
             (record.exempt == previous.exempt && score != null && (previousScore == null || score > previousScore))
         ) {
-            best[record.key] = record
+            best[record.key] = index
         }
     }
-    val (exempt, rows) = best.values.partition(CourseRecord::exempt)
-    return GradeStats(records.size, rows, exempt, aggregate(rows), aggregate(rows.filter(CourseRecord::degree)))
+    val (exempt, rows) = best.values.map(records::get).partition(CourseRecord::exempt)
+    return GradeStats(records.size, rows, exempt, aggregate(rows), aggregate(rows.filter(CourseRecord::degree)), best.values.toSet())
 }
 
 internal data class TargetAnalysis(

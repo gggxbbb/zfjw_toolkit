@@ -18,11 +18,25 @@ class AcademicTest {
         val exempt = CourseRecord(kch = "2", kcmc = "免修课程", cj = "免修", xf = "2")
         val stats = computeStats(listOf(initial, retry, exempt))
         assertEquals(3, stats.attempts)
+        assertEquals(setOf(1, 2), stats.selectedAttemptIndices)
         assertEquals(4.3, stats.all.gpa!!, 0.0001)
         assertEquals(4.3, stats.degree.gpa!!, 0.0001)
         assertEquals(4.0, stats.all.earnedCredits, 0.0001)
         assertEquals(listOf(exempt), stats.exempt)
         assertTrue(stats.failing.isEmpty())
+    }
+
+    @Test
+    fun identifiesSelectedAttemptsWhenRecordsAreIdenticalOrExempt() {
+        val first = CourseRecord(kch = "1", kcmc = "系统解剖学", bfzcj = "85")
+        val differentCourse = first.copy(kch = "2")
+        val scored = first.copy(kch = "3")
+        val exempt = scored.copy(bfzcj = null, cj = "免修")
+        val stats = computeStats(listOf(first, first, differentCourse, scored, exempt))
+
+        assertEquals(setOf(0, 2, 4), stats.selectedAttemptIndices)
+        assertEquals(listOf(first, differentCourse), stats.rows)
+        assertEquals(listOf(exempt), stats.exempt)
     }
 
     @Test
