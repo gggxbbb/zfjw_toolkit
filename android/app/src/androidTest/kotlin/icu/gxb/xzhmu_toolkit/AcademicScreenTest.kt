@@ -45,9 +45,11 @@ class AcademicScreenTest {
                 reload()
                 compose.onNode(hasText("学业") and hasClickAction()).performClick()
                 waitFor("总 GPA")
+                captureReviewScreen("polish-grades")
                 val chart = "按学期排列的 GPA 趋势图，目标 3.00"
                 compose.onNodeWithTag("成绩内容").performScrollToNode(hasContentDescription(chart))
                 compose.onNodeWithContentDescription(chart).performScrollTo().assertIsDisplayed()
+                captureReviewScreen("polish-trend")
                 scroll("成绩内容", "25春 · 0.00 GPA")
                 compose.onNodeWithText("25春 · 0.00 GPA").assertExists()
                 scroll("成绩内容", "学位课程")

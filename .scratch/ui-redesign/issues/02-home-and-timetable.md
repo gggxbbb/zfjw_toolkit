@@ -38,3 +38,4 @@
 - 更新 `HomeScreens.kt`、`TimetableScreen.kt`、`Timetable.kt` 和 `Components.kt`，加入首页动态摘要、周课表、课次与学期设置抽屉、快照对比及共享语义组件。
 - 新增 `HomeAndTimetableTest.kt`，通过真实 Room 数据库验证紧迫考试、课次详情、课表时间轨、5/7 列切换、滑动翻周、冲突选择、日期选择和历史快照差异。
 - `gradlew.bat testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过。Android 16 模拟器约 411dp 浅色通过 2 项设备测试，约 960dp 深色通过首页及课表复验。
+- 界面打磨调整七列冲突角标和午休、晚间间距。并排课次点击直达详情，合并课次可打开冲突列表。首页 GPA 胶囊使用语义色。

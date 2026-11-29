@@ -37,3 +37,4 @@
 - 更新 `AcademicScreens.kt`、`Components.kt`，新增 `GradeTrendChart.kt`、`TargetScreen.kt`。使用 Vico 实现学期趋势，加入双 GPA 概览、成绩分布、按学期浏览的成绩记录、目标诊断与模拟器。
 - 新增 `AcademicScreenTest.kt`。测试使用真实 Room 数据，覆盖趋势图渲染、课程范围切换、成绩记录筛选与详情、四档目标诊断、预测设置、添加模拟课程及分段状态恢复。
 - `gradlew.bat testDebugUnitTest assembleDebug` 与 `assembleDebugAndroidTest` 通过。Android 16 模拟器在约 411dp 浅色及 960dp 深色各通过 1 项学业设备测试。
+- 界面打磨减少 Vico 网格线，单独显示目标标签，调整统计磁贴高度和学期 GPA 口径。Android 16 模拟器的学业设备测试通过。

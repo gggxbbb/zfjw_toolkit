@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -86,7 +89,8 @@ private fun GradesScreen(
     var expanded by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     var selected by remember { mutableStateOf<CourseRecord?>(null) }
     val stats = data.stats
-    val semesters = remember(stats, degreeOnly) { stats?.semesters(degreeOnly).orEmpty() }
+    val semesters = remember(stats, degreeOnly) { stats?.semesters(degreeOnly).orEmpty().toMap() }
+    val filtering = query.isNotBlank() || filter != GradeFilter.All
     val records = remember(data.grades, degreeOnly, filter, query) {
         val term = query.trim()
         data.grades.filter {
@@ -132,10 +136,11 @@ private fun GradesScreen(
             for ((semester, entries) in records) {
                 val isExpanded = expanded[semester] ?: (semester == records.keys.first())
                 item(key = "semester-$semester") {
-                    val totals = remember(entries) { aggregate(entries) }
+                    val totals = semesters[semester]
                     ToolkitCard(onClick = { expanded = HashMap(expanded).apply { put(semester, !isExpanded) } }) {
                         ExpandHeading(semester, isExpanded)
-                        Text("GPA ${display(totals.gpa)} · ${entries.size} 门 · ${display(totals.totalCredits, 1)} 学分",
+                        val count = if (filtering) "筛选命中 ${entries.size} 门" else "${totals?.count ?: 0} 门"
+                        Text("GPA ${display(totals?.gpa)} · $count · ${display(totals?.totalCredits ?: 0.0, 1)} 学分",
                             style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -177,8 +182,8 @@ private fun GpaValue(label: String, gpa: Double?, target: Double, modifier: Modi
         Text(label, style = MaterialTheme.typography.labelLarge)
         Text(display(gpa), style = MaterialTheme.typography.displaySmall)
         if (gpa != null) {
-            StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Info)
-            AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
+            StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Warning)
+            if (target > 0) AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
         }
     }
 }
@@ -187,22 +192,23 @@ private fun GpaValue(label: String, gpa: Double?, target: Double, modifier: Modi
 private fun GradeOverview(stats: GradeStats, latest: GradeHistoryEntry?) {
     var more by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BentoStatTile("加权平均分", display(stats.all.weightedAverage, 1), Icons.Rounded.Assessment, Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BentoStatTile("加权平均分", display(stats.all.weightedAverage, 1), Icons.Rounded.Assessment, Modifier.weight(1f).fillMaxHeight()) {
                 Text("算术均分 ${display(stats.all.average, 1)}", style = MaterialTheme.typography.bodySmall)
             }
-            BentoStatTile("已获学分", display(stats.all.earnedCredits, 1), Icons.Rounded.School, Modifier.weight(1f)) {
+            BentoStatTile("已获学分", display(stats.all.earnedCredits, 1), Icons.Rounded.School, Modifier.weight(1f).fillMaxHeight()) {
                 Text("已修 ${display(stats.all.totalCredits, 1)} · 学位 ${display(stats.degree.earnedCredits, 1)}",
                     style = MaterialTheme.typography.bodySmall)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BentoStatTile("有效课程", "${stats.all.count} 门", Icons.AutoMirrored.Rounded.FactCheck, Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BentoStatTile("有效课程", "${stats.all.count} 门", Icons.AutoMirrored.Rounded.FactCheck, Modifier.weight(1f).fillMaxHeight()) {
                 Text("学位 ${stats.degree.count} 门 · 修读 ${stats.attempts} 条", style = MaterialTheme.typography.bodySmall)
             }
             BentoStatTile("学业状态", if (stats.failing.isEmpty()) "全通过" else "${stats.failing.size} 门未通过",
-                Icons.Rounded.CheckCircle, Modifier.weight(1f)) {
-                StatusPill("免修 ${stats.exempt.size} 门", if (stats.failing.isEmpty()) Meaning.Success else Meaning.Danger)
+                Icons.Rounded.CheckCircle, Modifier.weight(1f).fillMaxHeight(),
+                meaning = if (stats.failing.isEmpty()) Meaning.Success else Meaning.Danger) {
+                StatusPill("免修 ${stats.exempt.size} 门", Meaning.Info)
             }
         }
         TextButton(onClick = { more = !more }) {

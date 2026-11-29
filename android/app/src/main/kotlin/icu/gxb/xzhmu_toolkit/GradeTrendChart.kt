@@ -1,11 +1,14 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -59,10 +62,10 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
     val axisLabel = rememberTextComponent(color = scheme.onSurfaceVariant, textSize = 11.sp)
     val point = rememberShapeComponent(fill(color), CorneredShape.Pill, strokeFill = fill(scheme.surface), strokeThickness = 1.dp)
     val guideline = rememberLineComponent(fill(scheme.outlineVariant), thickness = 1.dp)
+    val gridline = rememberLineComponent(fill(scheme.outlineVariant.copy(alpha = 0.35f)), thickness = 1.dp)
     val line = rememberLineComponent(fill(referenceColor), thickness = 1.dp)
-    val decorations = remember(target, line, axisLabel) {
-        listOf(HorizontalLine({ target }, line, axisLabel, { "目标 ${display(target)}" }))
-    }
+    val decorations = remember(target, line) { listOf(HorizontalLine({ target }, line)) }
+    val yTicks = remember { VerticalAxis.ItemPlacer.count({ 5 }) }
     val range = remember(points, target) {
         CartesianLayerRangeProvider.fixed(
             minY = minOf(0.0, points.minOf { it.second }),
@@ -79,11 +82,14 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
             pointProvider = LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(point, 7f)),
             pointConnector = LineCartesianLayer.PointConnector.cubic(),
         )
-        CartesianChartHost(
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.End) {
+            StatusPill("目标 ${display(target)}", Meaning.Info)
+            CartesianChartHost(
             rememberCartesianChart(
                 rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(series), pointSpacing = 42.dp, rangeProvider = range),
-                startAxis = VerticalAxis.rememberStart(label = axisLabel),
-                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, valueFormatter = { _, value, _ ->
+                startAxis = VerticalAxis.rememberStart(label = axisLabel, guideline = gridline, itemPlacer = yTicks),
+                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, guideline = null, valueFormatter = { _, value, _ ->
                     points.getOrNull(value.toInt())?.first?.let(::shortSemester).orEmpty()
                 }),
                 marker = rememberDefaultCartesianMarker(markerLabel, guideline = guideline, indicator = { point }),
@@ -91,6 +97,7 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
             ), producer,
             Modifier.fillMaxWidth().height(190.dp).semantics { contentDescription = "按学期排列的 GPA 趋势图，目标 ${display(target)}" },
             scrollState = rememberVicoScrollState(scrollEnabled = points.size > 6),
-        )
+            )
+        }
     }
 }

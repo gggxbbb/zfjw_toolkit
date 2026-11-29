@@ -354,7 +354,7 @@ private fun overlapLayout(sessions: List<ClassSession>): List<Overlap> {
 }
 
 private val periodHeight = 58.dp
-private val breakHeight = 10.dp
+private val breakHeight = 14.dp
 private val headerHeight = 48.dp
 private fun periodTop(period: Int) = periodHeight * (period - 1) + breakHeight * ((period - 1) / 5).coerceAtMost(2)
 
@@ -376,9 +376,11 @@ private fun WeekGrid(
                 }
                 for (period in 1..count) {
                     if (period == 6 || period == 11) {
-                        Text(if (period == 6) "午休" else "晚间", Modifier.height(breakHeight),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
-                            color = scheme.onSurfaceVariant)
+                        Box(Modifier.fillMaxWidth().height(breakHeight), contentAlignment = Alignment.Center) {
+                            Text(if (period == 6) "午休" else "晚间",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 12.sp),
+                                color = scheme.onSurfaceVariant)
+                        }
                     }
                     Column(Modifier.height(periodHeight), verticalArrangement = Arrangement.Center) {
                         Text("$period", style = MaterialTheme.typography.labelMedium)
@@ -414,11 +416,11 @@ private fun WeekGrid(
                                 val first = choices.first()
                                 val end = choices.maxOf(ClassSession::end)
                                 CourseBlock(first, choices, Modifier.offset(y = periodTop(first.start)).width(dayWidth)
-                                    .height(periodTop(end) + periodHeight - periodTop(first.start)), open)
+                                    .height(periodTop(end) + periodHeight - periodTop(first.start)), opensGroup = true, open = open)
                             } else {
                                 for ((classSession, lane) in group.placements) {
                                     CourseBlock(classSession, choices, Modifier.offset(x = laneWidth * lane, y = periodTop(classSession.start))
-                                        .width(laneWidth).height(periodTop(classSession.end) + periodHeight - periodTop(classSession.start)), open)
+                                        .width(laneWidth).height(periodTop(classSession.end) + periodHeight - periodTop(classSession.start)), open = open)
                                 }
                             }
                         }
@@ -444,36 +446,39 @@ private fun WeekGrid(
 
 @Composable
 private fun CourseBlock(
-    session: ClassSession, related: List<ClassSession>, bounds: Modifier, open: (List<ClassSession>) -> Unit,
+    session: ClassSession, related: List<ClassSession>, bounds: Modifier, opensGroup: Boolean = false,
+    open: (List<ClassSession>) -> Unit,
 ) {
     val palette = TimetablePalette.colors(session.name)
     val scheme = MaterialTheme.colorScheme
     val warning = Meaning.Warning.colors()
     val conflict = related.size > 1
+    val adjusted = if (opensGroup) related.any(ClassSession::adjusted) else session.adjusted
     val room = session.end - session.start
     Surface(
-        onClick = { open(if (conflict) related else listOf(session)) },
+        onClick = { open(if (opensGroup) related else listOf(session)) },
         modifier = bounds.padding(1.dp).semantics {
             contentDescription = buildString {
                 append("${session.name}，${session.whenText}")
-                if (session.adjusted) append("，平台调课")
+                if (adjusted) append("，平台调课")
                 if (conflict) append("，${related.size} 个课次时间冲突")
             }
         },
         color = palette.container, contentColor = palette.content,
         shape = RoundedCornerShape(10.dp),
-        border = if (session.adjusted) BorderStroke(1.dp, warning.accent) else null,
+        border = if (adjusted) BorderStroke(1.dp, warning.accent) else null,
     ) {
         Box {
             if (conflict) Box(Modifier.width(3.dp).fillMaxHeight().background(scheme.error))
             Column(Modifier.fillMaxWidth().padding(start = 5.dp, end = 3.dp, top = 4.dp)) {
-                if (conflict || session.adjusted) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        val label = if (conflict) "冲突 +${related.size - 1}" else "调"
-                        Text(label, style = MaterialTheme.typography.labelSmall,
-                            color = if (conflict) scheme.onErrorContainer else warning.onContainer,
-                            modifier = Modifier.background(if (conflict) scheme.errorContainer else warning.container, CircleShape)
-                                .padding(horizontal = 2.dp), maxLines = 1, overflow = TextOverflow.Clip)
+                if (conflict || adjusted) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        val badgeStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp)
+                        if (conflict) Text("冲突${related.size}", style = badgeStyle, color = scheme.onErrorContainer,
+                            modifier = Modifier.background(scheme.errorContainer, CircleShape).padding(horizontal = 1.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (adjusted) Text("调", style = badgeStyle, color = warning.onContainer,
+                            modifier = Modifier.background(warning.container, CircleShape).padding(horizontal = 2.dp))
                     }
                 }
                 Text(session.name, style = MaterialTheme.typography.labelSmall, maxLines = if (room > 0) 4 else 2,

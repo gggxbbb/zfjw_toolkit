@@ -43,3 +43,4 @@
 - 新增 `SecondaryScreensTest.kt`，更新 `ToolkitNavigationTest.kt`、`ToolkitDatabaseTest.kt`。`gradlew.bat testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过。模拟器通过 6 项 Android 设备测试，覆盖课表和考表入口、设置、编辑、数据保存与备份恢复。
 - Windows 保留了 Gradle UTP 结果服务使用的 TCP 端口，`connectedDebugAndroidTest` 在启动测试服务时终止。使用 `adb shell am instrument` 在 Android 16 模拟器运行同一测试包并通过全部用例。
 - 在约 411dp 和 960dp 宽度完成浅色、深色、系统动态色、徐医蓝的 8 组检查，验证了设置布局、系统栏内边距和输入法弹出时的编辑操作。模拟器验证了四项同步的进度清单、断网重试、重新进入数字徐医登录页及 HTML 文件选择。截图保存在 `.verify/ui-redesign/`。
+- 界面打磨在四项模块进入采集前显示带无障碍名称的加载指示器。

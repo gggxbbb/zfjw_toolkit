@@ -276,8 +276,8 @@ private fun examCountdown(days: Long) = when (days) {
 private fun HomeGpaTile(label: String, gpa: Double?, target: Double, modifier: Modifier, open: () -> Unit) {
     BentoStatTile(label, display(gpa), Icons.AutoMirrored.Rounded.TrendingUp, modifier, onClick = open) {
         if (gpa != null) {
-            StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Info)
-            AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
+            StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Warning)
+            if (target > 0) AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
         }
     }
 }

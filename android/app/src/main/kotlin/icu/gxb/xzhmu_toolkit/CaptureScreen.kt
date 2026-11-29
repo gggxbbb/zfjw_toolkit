@@ -699,7 +699,14 @@ private fun CaptureRecoveryActions(retry: () -> Unit, signIn: () -> Unit, import
 @Composable
 private fun SyncProgress(message: String, kinds: List<CaptureKind>, status: (CaptureKind) -> SyncStep) {
     Content(PaddingValues()) {
-        item { Heading(message) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (kinds.none { status(it) == SyncStep.Active }) CircularProgressIndicator(
+                    Modifier.size(18.dp).semantics { contentDescription = message }, strokeWidth = 2.dp,
+                )
+                Heading(message)
+            }
+        }
         items(kinds.size) { index ->
             val kind = kinds[index]
             val step = status(kind)

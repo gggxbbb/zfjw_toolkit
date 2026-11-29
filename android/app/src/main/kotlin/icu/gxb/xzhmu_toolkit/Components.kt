@@ -47,7 +47,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -90,12 +89,11 @@ internal fun ToolkitScreen(
     back: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     subtitle: (@Composable () -> Unit)? = null,
-    medium: Boolean = false,
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy = LocalBusy.current
-    val scroll = if (medium) TopAppBarDefaults.exitUntilCollapsedScrollBehavior() else TopAppBarDefaults.pinnedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val heading: @Composable () -> Unit = {
         Column {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -113,8 +111,7 @@ internal fun ToolkitScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Column {
-                if (medium) MediumTopAppBar(heading, navigationIcon = navigation, actions = actions, scrollBehavior = scroll)
-                else TopAppBar(heading, navigationIcon = navigation, actions = actions, scrollBehavior = scroll)
+                TopAppBar(heading, navigationIcon = navigation, actions = actions, scrollBehavior = scroll)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在处理数据" })
             }
         },
@@ -260,10 +257,11 @@ internal fun ToolkitCard(
     val body: @Composable () -> Unit = {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
-    if (onClick == null) Surface(modifier.fillMaxWidth(), MaterialTheme.shapes.medium, scheme.surfaceContainerLowest,
+    val container = LocalCardContainer.current
+    if (onClick == null) Surface(modifier.fillMaxWidth(), MaterialTheme.shapes.medium, container,
         border = border, content = body)
     else Surface(onClick, modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = scheme.surfaceContainerLowest, border = border, content = body)
+        color = container, border = border, content = body)
 }
 
 @Composable
@@ -306,7 +304,7 @@ internal fun BentoStatTile(
 @Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.medium, scheme.surfaceContainerLowest,
+    Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.medium, LocalCardContainer.current,
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f))) {
         Column {
             Text(title, Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
@@ -432,6 +430,8 @@ internal fun AnimatedProgress(value: Float, label: String, color: Color = Materi
         progress = { progress },
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         color = color,
+        gapSize = 0.dp,
+        drawStopIndicator = {},
     )
 }
 

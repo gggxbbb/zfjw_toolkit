@@ -32,3 +32,4 @@
 - 更新 `ToolkitStore.kt`、`Backup.kt`、`ToolkitDatabaseTest.kt`、`ToolkitNavigationTest.kt` 与 `docs/adr/0002-material-you.md`。
 - `gradlew.bat testDebugUnitTest assembleDebug` 通过。Android 16 模拟器通过两项设备测试，覆盖真实 Room 备份恢复及导航与分段状态。约 1280dp 宽屏通过导航复验。
 - `git diff --exit-code -- android/app/schemas` 通过。
+- 界面打磨调整 `ToolkitCard` 与 `SettingsGroup` 的深色容器，统一顶部应用栏，移除进度条尾端的圆点和间隙。Android 编译与单元测试通过。

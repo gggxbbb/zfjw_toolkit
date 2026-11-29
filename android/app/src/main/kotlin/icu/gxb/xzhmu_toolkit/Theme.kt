@@ -68,6 +68,7 @@ private val darkExtendedColors = ExtendedColors(
     MeaningColors(Color(0xFF142F52), Color(0xFF9CC8FF), Color(0xFF60A5FA)),
 )
 internal val LocalExtendedColors = staticCompositionLocalOf { lightExtendedColors }
+internal val LocalCardContainer = staticCompositionLocalOf { XzhmuLightColorScheme.surfaceContainerLowest }
 
 internal data class CourseColors(val container: Color, val content: Color)
 
@@ -120,7 +121,10 @@ internal fun ToolkitTheme(dynamicColor: Boolean = true, content: @Composable () 
         dark -> XzhmuDarkColorScheme
         else -> XzhmuLightColorScheme
     }
-    CompositionLocalProvider(LocalExtendedColors provides if (dark) darkExtendedColors else lightExtendedColors) {
+    CompositionLocalProvider(
+        LocalExtendedColors provides if (dark) darkExtendedColors else lightExtendedColors,
+        LocalCardContainer provides if (dark) palette.surfaceContainerLow else palette.surfaceContainerLowest,
+    ) {
         MaterialTheme(colorScheme = palette, typography = XzhmuTypography, shapes = XzhmuShapes, content = content)
     }
 }
