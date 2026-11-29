@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -406,7 +407,8 @@ internal fun SettingsRow(
 
 @Composable
 internal fun ToolkitBottomSheet(
-    title: String, dismiss: () -> Unit, scrollable: Boolean = true, content: @Composable ColumnScope.() -> Unit,
+    title: String, dismiss: () -> Unit, scrollable: Boolean = true, horizontalPadding: Dp = 20.dp,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val busy = LocalBusy.current
     ModalBottomSheet(
@@ -416,8 +418,9 @@ internal fun ToolkitBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = horizontalPadding).padding(bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (horizontalPadding == 0.dp) 16.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                 IconButton(onClick = dismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "关闭$title") }
             }
@@ -488,6 +491,30 @@ internal fun AnimatedNumericText(
         label = "数值变化") {
         Text(it, style = style.copy(fontFeatureSettings = "tnum"), color = color)
     }
+}
+
+@Composable
+internal fun AnimatedProgress(value: Float, label: String, color: Color = MaterialTheme.colorScheme.primary) {
+    val progress by animateFloatAsState(value.coerceIn(0f, 1f), tween(360), label = label)
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        color = color,
+    )
+}
+
+@Composable
+internal fun IconLine(icon: ImageVector, label: String, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, contentDescription = null, Modifier.size(17.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+internal val SessionChange.meaning get() = when {
+    before == null -> Meaning.Success
+    after == null -> Meaning.Danger
+    else -> Meaning.Warning
 }
 
 internal fun display(value: Double?, digits: Int = 2) =

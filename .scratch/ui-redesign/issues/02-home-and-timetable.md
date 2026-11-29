@@ -26,9 +26,15 @@
 
 ## 验收清单
 
-- [ ] 首页无数据时仍可通过 `"同步教务数据"` 进入同步页（`ToolkitNavigationTest` 保持兼容）；有数据时 Hero 卡实时进度、今日剩余课次、考表紧迫卡、分色调课变动与 GPA Bento 正常渲染。
-- [ ] 首页在宽屏（≥840dp）自动呈现双栏布局，窄屏单栏滚动无挤压、无系统栏遮挡。
-- [ ] 课表支持 `HorizontalPager` 左右滑屏切周、智能 5/7 列自动切换与手动锁定切换，手机竖屏（360–412dp）下无需横滑即可完整浏览一周课表。
-- [ ] 左侧节次时间轨时间准确、第 5/10 节午晚分隔清晰、今日列与当前时间线高亮准确；课程块按 10 色板着色，冲突与调课标识在明暗主题下清晰可辨。
-- [ ] 课次详情、冲突选择、周次选择、学期设置（含 `DatePicker`）均通过 `ModalBottomSheet` 顺滑交互；历史快照对比页使用独立的新增/取消/调整标签。
-- [ ] `./gradlew testDebugUnitTest assembleDebug` 通过，所有新增交互控件提供中文 `contentDescription`。
+- [x] 首页无数据时仍可通过 `"同步教务数据"` 进入同步页（`ToolkitNavigationTest` 保持兼容）；有数据时 Hero 卡实时进度、今日剩余课次、考表紧迫卡、分色调课变动与 GPA Bento 正常渲染。
+- [x] 首页在宽屏（≥840dp）自动呈现双栏布局，窄屏单栏滚动无挤压、无系统栏遮挡。
+- [x] 课表支持 `HorizontalPager` 左右滑屏切周、智能 5/7 列自动切换与手动锁定切换，手机竖屏（360–412dp）下无需横滑即可完整浏览一周课表。
+- [x] 左侧节次时间轨时间准确、第 5/10 节午晚分隔清晰、今日列与当前时间线高亮准确；课程块按 10 色板着色，冲突与调课标识在明暗主题下清晰可辨。
+- [x] 课次详情、冲突选择、周次选择、学期设置（含 `DatePicker`）均通过 `ModalBottomSheet` 顺滑交互；历史快照对比页使用独立的新增/取消/调整标签。
+- [x] `./gradlew testDebugUnitTest assembleDebug` 通过，所有新增交互控件提供中文 `contentDescription`。
+
+## Comments
+
+- 更新 `HomeScreens.kt`、`TimetableScreen.kt`、`Timetable.kt` 和 `Components.kt`，加入首页动态摘要、周课表、课次与学期设置抽屉、快照对比及共享语义组件。
+- 新增 `HomeAndTimetableTest.kt`，通过真实 Room 数据库验证紧迫考试、课次详情、课表时间轨、5/7 列切换、滑动翻周、冲突选择、日期选择和历史快照差异。
+- `gradlew.bat testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过。Android 16 模拟器约 411dp 浅色通过 2 项设备测试，约 960dp 深色通过首页及课表复验。

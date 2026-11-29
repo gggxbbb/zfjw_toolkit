@@ -1,14 +1,32 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,13 +36,18 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.Duration
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val shortTime = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
@@ -74,7 +97,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     val nextClass = upcomingClasses.firstOrNull { it.ends > now }
     val nextExam = data.exams.flatMap(ExamSchedule::exams).filter { it.end?.let { end -> end > now } == true }
         .minByOrNull { checkNotNull(it.start) }
-    val priorityExam = nextExam?.start?.let { it <= now.plusDays(2) || nextClass == null || it < nextClass.starts } == true
+    val priorityExam = nextExam?.start?.let { it <= now.plusHours(48) } == true
     val courseChanges = remember(term, recent, today) {
         if (term == null || recent.size < 2) emptyList() else {
             diffTimetable(recent[1].sessions, recent[0].sessions).filter { change ->
@@ -84,65 +107,81 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
             }
         }
     }
-    val todayCount = upcomingClasses.count { it.date == today && it.ends > now }
-    val hasSchoolData = data.gradeHistory.isNotEmpty() || data.rawPlan != null || data.terms.isNotEmpty() || data.exams.isNotEmpty()
+    val remainingToday = upcomingClasses.filter { it !== nextClass && it.date == today && it.ends > now }
+    val hasSchoolData = data.stats != null || data.plan != null || data.terms.isNotEmpty() || data.exams.isNotEmpty()
     var course by remember { mutableStateOf<ClassSession?>(null) }
-    Screen("徐医工具箱") { padding ->
-        Content(padding) {
-            item {
+    val focus: @Composable () -> Unit = {
+        nextClass?.let { UpcomingClassCard(it, now) { course = it.session } }
+        if (remainingToday.isNotEmpty()) {
+            TodayTimeline(remainingToday, { open(Destination.Timetable) }) { course = it }
+        }
+        if (nextClass == null && data.timetableEnabled && data.terms.isNotEmpty()) {
+            ToolkitCard {
+                Heading("未来七天暂无课次")
+                TextButton(onClick = { open(Destination.Timetable) }) { Text("查看课表") }
+            }
+        }
+    }
+    val overview: @Composable (Boolean) -> Unit = { showExam ->
+        if (showExam && nextExam != null) NextExam(nextExam, today, priorityExam) { open(Destination.Exams) }
+        if (courseChanges.isNotEmpty()) {
+            ToolkitCard {
+                Text("未来七天的课表变动", style = MaterialTheme.typography.titleMedium)
+                for (change in courseChanges.take(3)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill(change.action, change.meaning)
+                        Text(change.course.name, style = MaterialTheme.typography.titleSmall)
+                    }
+                    change.details.firstOrNull()?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                TextButton(onClick = { open(Destination.Timetable) }) { Text("查看课表") }
+            }
+        }
+        data.stats?.let { stats ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeGpaTile("总 GPA", stats.all.gpa, data.goals.getValue(Goal.TotalTarget), Modifier.weight(1f)) {
+                    open(Destination.Academic)
+                }
+                HomeGpaTile("学位 GPA", stats.degree.gpa, data.goals.getValue(Goal.DegreeTarget), Modifier.weight(1f)) {
+                    open(Destination.Academic)
+                }
+            }
+            if (stats.failing.isNotEmpty()) StatusPill("${stats.failing.size} 门课程未通过", Meaning.Danger)
+        }
+    }
+    ToolkitScreen(
+        title = "徐医工具箱",
+        subtitle = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) }
                 Text("${today.format(shortDate)} · ${weekdays[today.dayOfWeek.value - 1]}",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!hasSchoolData) item {
-                EmptyContent("连接数字徐医", "登录后可同步成绩、计划、课程和考试安排。") {
-                    Button(onClick = { open(Destination.Sync) }) { Text("同步教务数据") }
-                }
+        },
+        actions = {
+            IconButton(onClick = { open(Destination.Sync) }, enabled = !LocalBusy.current) {
+                Icon(Icons.Rounded.Sync, "同步教务数据")
             }
-            if (priorityExam) item { NextExam(checkNotNull(nextExam), today) { open(Destination.Exams) } }
-            if (nextClass != null) item {
-                val inProgress = nextClass.starts <= now
-                val session = nextClass.session
-                Card(colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (inProgress) "正在上课" else "下一节课", style = MaterialTheme.typography.labelLarge)
-                        Heading(session.name)
-                        Text("${relativeDate(nextClass.starts, today)} · ${session.timeText}")
-                        if (session.location.isNotBlank()) Text(session.location)
-                        if (todayCount > 1) Text("今天还有 $todayCount 次课")
-                        TextButton(onClick = { course = session }) { Text("课程详情") }
+        },
+    ) { padding ->
+        BoxWithConstraints {
+            val wide = maxWidth >= 840.dp
+            Content(padding, maxWidth = if (wide) 1120.dp else 840.dp) {
+                if (!hasSchoolData) item {
+                    EmptyStateCard("连接数字徐医", "登录后可在这里查看自己的教务数据。", Icons.Rounded.School,
+                        preview = { Text("离线课表 · 考表倒计时 · 绩点分析", style = MaterialTheme.typography.labelMedium) }) {
+                        Button(onClick = { open(Destination.Sync) }, modifier = Modifier.fillMaxWidth()) { Text("同步教务数据") }
                     }
-                }
-            }
-            if (!priorityExam && nextExam != null) item { NextExam(nextExam, today) { open(Destination.Exams) } }
-            if (courseChanges.isNotEmpty()) item {
-                Section("未来七天的课表调整") {
-                    for (change in courseChanges.take(3)) {
-                        Text("${change.action} · ${change.course.name}", style = MaterialTheme.typography.titleSmall)
-                        Text(change.details.firstOrNull().orEmpty(), style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = { open(Destination.Timetable) }) { Text("查看课表") }
-                }
-            }
-            val stats = data.stats
-            if (stats != null) item {
-                Section("成绩") {
-                    Metric("总 GPA", display(stats.all.gpa))
-                    Metric("学位 GPA", display(stats.degree.gpa))
-                    if (stats.failing.isNotEmpty()) {
-                        Text("${stats.failing.size} 门课程未通过", color = MaterialTheme.colorScheme.error)
-                    }
-                    TextButton(onClick = { open(Destination.Academic) }) { Text("查看成绩") }
-                }
-            }
-            if (hasSchoolData) item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { open(Destination.Sync) }) { Text("同步教务数据") }
-                    if (nextExam == null) TextButton(onClick = { open(Destination.Exams) }) { Text("查看考表") }
-                    if (data.timetableEnabled && nextClass == null) {
-                        TextButton(onClick = { open(Destination.Timetable) }) { Text("查看课表") }
+                } else {
+                    if (priorityExam) item { NextExam(checkNotNull(nextExam), today, true) { open(Destination.Exams) } }
+                    if (wide) item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { focus() }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { overview(!priorityExam) }
+                        }
+                    } else {
+                        item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { focus() } }
+                        item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { overview(!priorityExam) } }
                     }
                 }
             }
@@ -152,13 +191,85 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
 }
 
 @Composable
-private fun NextExam(exam: Exam, today: LocalDate, open: () -> Unit) {
-    Section("最近一场考试") {
-        Heading(exam.name)
-        val start = checkNotNull(exam.start)
-        Text("${relativeDate(start, today)}–${exam.end?.format(shortTime).orEmpty()}")
-        if (exam.location.isNotBlank()) Text(exam.location)
-        TextButton(onClick = open) { Text("查看考表") }
+private fun UpcomingClassCard(item: CampusClass, now: LocalDateTime, open: () -> Unit) {
+    val session = item.session
+    val active = now >= item.starts
+    val remaining = Duration.between(now, if (active) item.ends else item.starts).seconds.coerceAtLeast(0)
+    val minutes = (remaining + 59) / 60
+    val countdown = when {
+        minutes < 60 -> "$minutes 分钟"
+        minutes < 1440 -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
+        else -> "${minutes / 1440} 天 ${minutes / 60 % 24} 小时"
+    }
+    HeroCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看${session.name}课次详情" }) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconLine(Icons.Rounded.AccessTime, if (active) "正在上课 · 剩余 $countdown" else "下一节课 · $countdown 后开始")
+            session.teachingType?.let { StatusPill(it.label, Meaning.Info) }
+        }
+        Text(session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        if (active) {
+            val total = Duration.between(item.starts, item.ends).seconds.coerceAtLeast(1)
+            AnimatedProgress(Duration.between(item.starts, now).seconds.toFloat() / total, "当前课次进度")
+        }
+        Text("${item.date.format(shortDate)} · ${session.timeText}", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (session.location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, session.location)
+            if (session.teacher.isNotBlank()) IconLine(Icons.Rounded.Person, session.teacher)
+        }
+    }
+}
+
+@Composable
+private fun TodayTimeline(items: List<CampusClass>, open: () -> Unit, details: (ClassSession) -> Unit) {
+    ToolkitCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("今日剩余课次", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = open) { Text("查看课表") }
+        }
+        for (item in items) {
+            val session = item.session
+            val colors = TimetablePalette.colors(session.name)
+            Surface(onClick = { details(session) }, shape = MaterialTheme.shapes.small) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(9.dp).background(colors.content, CircleShape))
+                        Box(Modifier.height(36.dp).width(3.dp).background(colors.container, CircleShape))
+                    }
+                    Column {
+                        Text(session.timeText, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                        Text(session.name, style = MaterialTheme.typography.titleSmall)
+                        if (session.location.isNotBlank()) Text(session.location, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NextExam(exam: Exam, today: LocalDate, priority: Boolean, open: () -> Unit) {
+    val start = checkNotNull(exam.start)
+    val days = ChronoUnit.DAYS.between(today, start.toLocalDate()).coerceAtLeast(0)
+    val label = when (days) { 0L -> "今天"; 1L -> "明天"; else -> "$days 天" }
+    val tone = if (days == 0L) Meaning.Danger else if (priority) Meaning.Warning else Meaning.Info
+    ToolkitCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看考表" }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("最近一场考试", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            StatusPill(label, tone)
+        }
+        Text(exam.name, style = MaterialTheme.typography.titleLarge)
+        IconLine(Icons.Rounded.AccessTime, "${relativeDate(start, today)}–${exam.end?.format(shortTime).orEmpty()}")
+        if (exam.location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, exam.location)
+    }
+}
+
+@Composable
+private fun HomeGpaTile(label: String, gpa: Double?, target: Double, modifier: Modifier, open: () -> Unit) {
+    BentoStatTile(label, display(gpa), Icons.AutoMirrored.Rounded.TrendingUp, modifier, onClick = open) {
+        if (gpa != null) {
+            StatusPill(gpaDifference(gpa, target), if (gpa >= target) Meaning.Success else Meaning.Info)
+            AnimatedProgress((gpa / target).toFloat(), "$label 达成进度")
+        }
     }
 }
 

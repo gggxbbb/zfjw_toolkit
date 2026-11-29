@@ -54,7 +54,7 @@ internal data class ClassSession(
 
 private val periodFormat = DateTimeFormatter.ofPattern("HH:mm")
 
-private fun periodMinute(period: Int, end: Boolean = false) =
+internal fun periodMinute(period: Int, end: Boolean = false) =
     when {
         period <= 5 -> 480 + (period - 1) * 50
         period <= 10 -> 840 + (period - 6) * 50
@@ -64,7 +64,7 @@ private fun periodMinute(period: Int, end: Boolean = false) =
 internal fun ClassSession.startsOn(date: LocalDate) = date.atStartOfDay().plusMinutes(periodMinute(start).toLong())
 internal fun ClassSession.endsOn(date: LocalDate) = date.atStartOfDay().plusMinutes(periodMinute(end, true).toLong())
 
-private fun periodTime(period: Int, end: Boolean = false): String {
+internal fun periodTime(period: Int, end: Boolean = false): String {
     val minutes = periodMinute(period, end)
     return if (minutes < 1440) LocalTime.of(minutes / 60, minutes % 60).format(periodFormat)
         else "%02d:%02d".format(java.util.Locale.ROOT, minutes / 60, minutes % 60)
