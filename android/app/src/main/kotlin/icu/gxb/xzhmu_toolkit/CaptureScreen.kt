@@ -636,7 +636,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
             val term = data.terms.firstOrNull { it.id == captured.term }
             timetable = TimetableReview(captured, term, current, diffTimetable(current?.sessions.orEmpty(), captured.sessions))
             date = term?.monday
-            weeks = maxOf(term?.weeks ?: 1, captured.sessions.lastWeek())
+            weeks = maxOf(term?.configuredWeeks ?: 1, captured.sessions.lastWeek())
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -706,8 +706,9 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
         }
     }
     val review = timetable
-    if (configure && review != null) {
-        TermSettingsDialog(date, weeks, review.capture.sessions.lastWeek(), { configure = false }) { monday, count ->
+    if (configure && review != null && result != null) {
+        val exams = result.examsForTerm(review.capture.term, data.exams)
+        TermSettingsDialog(date, weeks, review.capture.sessions.lastWeek(), exams, { configure = false }) { monday, count ->
             date = monday
             weeks = count
             configure = false
@@ -724,7 +725,7 @@ internal fun PendingCaptureReviewScreen(model: ToolkitModel, open: (Destination)
     }
     val review = pending.timetableReview
     var monday by remember { mutableStateOf(review?.term?.monday) }
-    var weeks by remember { mutableStateOf(maxOf(review?.term?.weeks ?: 1, review?.capture?.sessions.orEmpty().lastWeek())) }
+    var weeks by remember { mutableStateOf(maxOf(review?.term?.configuredWeeks ?: 1, review?.capture?.sessions.orEmpty().lastWeek())) }
     var configure by remember { mutableStateOf(false) }
     var showChanges by remember { mutableStateOf(false) }
     val leave: () -> Unit = if (showChanges) ({ showChanges = false }) else back
@@ -747,13 +748,17 @@ internal fun PendingCaptureReviewScreen(model: ToolkitModel, open: (Destination)
         }
     }
     if (configure && review != null) {
-        TermSettingsDialog(monday, weeks, review.capture.sessions.lastWeek(), { configure = false }) { date, count ->
+        val exams = pending.batch.examsForTerm(review.capture.term, model.data?.exams.orEmpty())
+        TermSettingsDialog(monday, weeks, review.capture.sessions.lastWeek(), exams, { configure = false }) { date, count ->
             monday = date
             weeks = count
             configure = false
         }
     }
 }
+
+private fun CaptureBatch.examsForTerm(term: String, saved: List<ExamSchedule>): List<Exam> =
+    exams?.takeIf { it.term == term }?.exams ?: saved.firstOrNull { it.id == term }?.exams.orEmpty()
 
 @Composable
 private fun CaptureReviewContent(

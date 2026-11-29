@@ -16,6 +16,46 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class ToolkitDatabaseTest {
     @Test
+    fun extendsOnlyTheMatchingTermWithoutSavingExamWeeksAsTermSettings() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "verification-${UUID.randomUUID()}.db"
+        val database = Room.databaseBuilder(context, ToolkitDatabase::class.java, databaseName).build()
+        try {
+            val store = ToolkitStore(database)
+            val monday = LocalDate.of(2026, 8, 31)
+            val session = ClassSession("医学导论", 4, 1, 1, 2, location = "教学楼")
+            val capture = TimetableCapture("2026/3", "2026-2027学年第1学期", listOf(session))
+            val lastExam = Exam("A", "医学导论考试", "${monday.plusWeeks(5)} (09:00-11:00)", "考场", "", "", "", "")
+            store.saveExams(ExamCapture("2026/12", "2026-2027学年第2学期", listOf(lastExam)))
+            store.saveTimetable(capture, monday, 4, null)
+            assertEquals(4, store.load().terms.single().weeks)
+
+            store.saveExams(ExamCapture(capture.term, capture.label, listOf(lastExam)))
+            assertEquals(6, store.load().terms.single().weeks)
+            assertEquals(4, store.load().terms.single().configuredWeeks)
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { store.saveTermSettings(capture.term, monday, 4) }
+            }
+
+            val update = capture.copy(sessions = listOf(session.copy(location = "实验楼")))
+            val review = checkNotNull(store.inspectSilentCapture(CaptureBatch(timetable = update), 1795934503L, emptyList()).pending)
+            val laterExam = lastExam.copy(time = "${monday.plusWeeks(7)} (09:00-11:00)")
+            store.saveExams(ExamCapture(capture.term, capture.label, listOf(laterExam)))
+            store.savePendingSync(review, monday, 4)
+            assertEquals(update.sessions, store.latestTimetable(capture.term)?.sessions)
+            assertEquals(8, store.load().terms.single().weeks)
+            assertEquals(4, store.load().terms.single().configuredWeeks)
+
+            store.saveExams(ExamCapture(capture.term, capture.label, emptyList()))
+            assertEquals(4, store.load().terms.single().weeks)
+        } finally {
+            database.close()
+            context.deleteDatabase(databaseName)
+        }
+        Unit
+    }
+
+    @Test
     fun roundTripsGradesScheduleExamsAndPreferencesInRoom() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "verification-${UUID.randomUUID()}.db"

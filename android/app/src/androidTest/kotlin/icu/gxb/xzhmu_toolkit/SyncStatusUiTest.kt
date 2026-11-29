@@ -2,6 +2,7 @@ package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +31,21 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SyncStatusUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun showsSyncSavedMessageAboveFloatingNavigation() {
+        waitFor("首页")
+        val message = "同步数据已保存"
+        compose.runOnIdle { ViewModelProvider(compose.activity)[ToolkitModel::class.java].message(message) }
+        waitFor(message)
+        compose.onNodeWithText(message).assertIsDisplayed()
+        if (compose.activity.resources.configuration.screenWidthDp < 840) {
+            val snackbar = compose.onNodeWithTag("底部操作提示").getUnclippedBoundsInRoot()
+            val dock = compose.onNodeWithTag("悬浮导航").getUnclippedBoundsInRoot()
+            assertTrue("同步完成提示位于悬浮导航上方", snackbar.bottom < dock.top)
+        }
+        captureReviewScreen("v3-sync-saved-message")
+    }
 
     @Test
     fun opensStatusCenterAndPersistsSelectedInterval() = withStore { store, _ ->

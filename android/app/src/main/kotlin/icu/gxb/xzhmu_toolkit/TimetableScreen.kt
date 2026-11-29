@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -69,6 +70,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -135,7 +137,7 @@ internal fun TimetableScreen(
     val list = versions?.getOrNull().orEmpty()
     val current = list.firstOrNull()
     val allSessions = current?.sessions.orEmpty()
-    val exams = remember(data.exams) { data.exams.flatMap(ExamSchedule::exams) }
+    val exams = data.exams.firstOrNull { it.id == term?.id }?.exams.orEmpty()
     val colorOrder = remember(current) { courseColorOrder(allSessions) }
     val selected = list.firstOrNull { it.id == viewed }
     val comparison = list.firstOrNull { it.id == compared }
@@ -278,7 +280,7 @@ internal fun TimetableScreen(
         }
     }
     if (editTerm && term != null) {
-        TermSettingsDialog(term.monday, term.weeks, current?.sessions.orEmpty().lastWeek(), { editTerm = false }) { monday, weeks ->
+        TermSettingsDialog(term.monday, term.weeks, current?.sessions.orEmpty().lastWeek(), exams, { editTerm = false }) { monday, weeks ->
             model.update({ saveTermSettings(term.id, monday, weeks) }) { editTerm = false }
         }
     }
@@ -307,6 +309,8 @@ private fun TimetableTerm.shortLabel(): String {
 
 @Composable
 private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWeek: Int?, choose: () -> Unit, reset: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val captionStyle = MaterialTheme.typography.labelSmall
     Column {
         Row(Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(role = Role.Button, onClick = choose)
             .semantics { contentDescription = "选择教学周，当前第 $week 周" }, verticalAlignment = Alignment.CenterVertically) {
@@ -315,13 +319,14 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("${today.monthValue}月${today.dayOfMonth}日 ${weekdays[today.dayOfWeek.value - 1]} · ${term.shortLabel()}",
-                Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (week != actualWeek && actualWeek in 1..term.weeks) {
-                Surface(onClick = reset, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.semantics { contentDescription = "回本周" }) {
-                    Text("回本周", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
-                }
+                Modifier.weight(1f, fill = false).padding(vertical = 2.dp), style = captionStyle,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (actualWeek in 1..term.weeks) {
+                val resetSlot = if (week == actualWeek) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+                    .clip(CircleShape).background(colors.secondaryContainer).clickable(role = Role.Button, onClick = reset)
+                    .semantics { contentDescription = "回本周" }
+                Text("回本周", resetSlot.padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1)
             }
         }
     }
@@ -692,9 +697,10 @@ private fun dateFromPicker(millis: Long) = Instant.ofEpochMilli(millis).atOffset
 
 @Composable
 internal fun TermSettingsDialog(
-    initial: LocalDate?, count: Int, minimum: Int, close: () -> Unit, save: (LocalDate, Int) -> Unit,
+    initial: LocalDate?, count: Int, lastClassWeek: Int, exams: List<Exam>, close: () -> Unit, save: (LocalDate, Int) -> Unit,
 ) {
-    var value by rememberSaveable { mutableStateOf(count.toString()) }
+    fun minimumWeeks(monday: LocalDate?) = maxOf(lastClassWeek, monday?.let { lastExamWeek(it, exams) } ?: 1)
+    var value by rememberSaveable { mutableStateOf(maxOf(count, minimumWeeks(initial)).toString()) }
     var date by rememberSaveable { mutableStateOf(initial?.toString()) }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -713,7 +719,11 @@ internal fun TermSettingsDialog(
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { calendar = false }) { Text("取消") }
                 Button(enabled = state.selectedDateMillis != null, onClick = {
-                    date = state.selectedDateMillis?.let { dateFromPicker(it).toString() }
+                    val selectedMonday = state.selectedDateMillis?.let(::dateFromPicker)
+                    date = selectedMonday?.toString()
+                    val minimum = minimumWeeks(selectedMonday)
+                    if ((value.toIntOrNull() ?: 0) < minimum) value = minimum.toString()
+                    error = null
                     calendar = false
                 }) { Text("选择日期") }
             }
@@ -726,6 +736,7 @@ internal fun TermSettingsDialog(
             Button(onClick = {
                 val monday = date?.let(LocalDate::parse)
                 val weeks = value.toIntOrNull()
+                val minimum = minimumWeeks(monday)
                 if (monday == null) error = "请选择第一周的周一"
                 else if (weeks == null || weeks !in minimum..60) error = "总周数须为 $minimum–60"
                 else save(monday, weeks)

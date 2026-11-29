@@ -60,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -106,6 +107,7 @@ internal fun ToolkitScreen(
 ) {
     val busy = LocalBusy.current
     val rootActions = LocalRootActions.current
+    val dockSpacing = LocalDockSpacing.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val heading: @Composable () -> Unit = titleContent ?: {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -121,7 +123,7 @@ internal fun ToolkitScreen(
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
-        contentWindowInsets = if (LocalDockSpacing.current > 0.dp) {
+        contentWindowInsets = if (dockSpacing > 0.dp) {
             WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
         } else WindowInsets.safeDrawing,
         topBar = {
@@ -134,7 +136,11 @@ internal fun ToolkitScreen(
             }
         },
         floatingActionButton = floatingActionButton,
-        snackbarHost = { SnackbarHost(LocalSnackbar.current) },
+        snackbarHost = {
+            SnackbarHost(LocalSnackbar.current, Modifier.padding(bottom = dockSpacing)) { message ->
+                Snackbar(message, Modifier.testTag("底部操作提示"))
+            }
+        },
         content = content,
     )
 }

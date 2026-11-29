@@ -215,6 +215,13 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
     suspend fun load(): ToolkitData = db.withTransaction {
         val history = dao.gradeHistory(defaultProfile)
         val settings = settings()
+        val exams = dao.examSchedules()
+        val examsByTerm = exams.associateBy(ExamSchedule::id)
+        val terms = dao.terms().map { stored ->
+            val term = stored.toTerm()
+            val examWeek = lastExamWeek(term.monday, examsByTerm[term.id]?.exams.orEmpty())
+            term.copy(weeks = maxOf(term.configuredWeeks, examWeek))
+        }
         ToolkitData(
             history.firstOrNull()?.let { gradesFor(it.id) }.orEmpty(), history,
             settings.optJSONObject(teachingPlanKey)?.let(TeachingPlan::fromJson),
@@ -224,7 +231,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
                 val stored = (settings.value(goal.key) as Number?)?.toDouble()
                 stored?.takeIf { it > 0 || goal == Goal.TotalMinimum || goal == Goal.DegreeMinimum } ?: goal.default
             },
-            dao.terms().map(StoredTerm::toTerm), dao.examSchedules(),
+            terms, exams,
             dynamicColorEnabled = settings.optBoolean(dynamicColorFlag, true),
             showNonCurrentWeekCourses = settings.optBoolean(showNonCurrentWeekCoursesFlag, false),
             syncPreferences = SyncPreferences(
@@ -329,7 +336,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         }
         review.timetableReview?.let { captured ->
             val term = current.terms.firstOrNull { it.id == captured.capture.term }
-            check(term?.monday == captured.term?.monday && term?.weeks == captured.term?.weeks) {
+            check(term?.monday == captured.term?.monday && term?.configuredWeeks == captured.term?.configuredWeeks) {
                 "本机学期设置已变化，请重新同步并核对"
             }
         }
@@ -348,7 +355,9 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
 
     suspend fun saveTermSettings(term: String, monday: LocalDate, weeks: Int) = db.withTransaction {
         val current = checkNotNull(dao.term(term)) { "学期已不存在" }
-        validateTerm(monday, weeks, dao.latestTimetable(term)?.sessions.orEmpty().lastWeek())
+        val courseWeek = dao.latestTimetable(term)?.sessions.orEmpty().lastWeek()
+        val exams = dao.examSchedules().firstOrNull { it.id == term }?.exams.orEmpty()
+        validateTerm(monday, weeks, maxOf(courseWeek, lastExamWeek(monday, exams)))
         dao.putTerms(listOf(current.copy(startDay = monday.toEpochDay(), weeks = weeks)))
     }
 

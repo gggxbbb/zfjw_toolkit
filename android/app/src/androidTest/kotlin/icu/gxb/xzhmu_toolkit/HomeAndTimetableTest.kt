@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.DpRect
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,6 +72,8 @@ class HomeAndTimetableTest {
                 val exams = if (nextExamDate == gridExamDate) listOf(nextExam) else
                     listOf(nextExam, nextExam.copy(code = "MED02", name = "医学综合考试", time = "$gridExamDate (19:00-20:30)"))
                 val gridExam = exams.last()
+                val finalExamDate = monday.plusWeeks(8).plusDays(3)
+                val finalExam = nextExam.copy(code = "MED03", name = "学期最后一场考试", time = "$finalExamDate (19:00-20:30)")
                 runBlocking {
                     store.setSetting(dynamicColorFlag, InstrumentationRegistry.getArguments().getString("reviewBrandColor") != "true")
                     store.setSetting(showNonCurrentWeekCoursesFlag, false)
@@ -81,7 +84,7 @@ class HomeAndTimetableTest {
                         StoredTimetable("test-current", term, stamp, listOf(focus, later, conflict, practice, weekend) + stable),
                     ))
                     store.saveGrades("manual", listOf(CourseRecord(kch = "MED01", kcmc = "解剖学", xf = "4", cj = "85", sfxwkc = "1")))
-                    store.saveExams(ExamCapture(term, termLabel, exams))
+                    store.saveExams(ExamCapture(term, termLabel, exams + finalExam))
                 }
                 compose.runOnUiThread {
                     ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh()
@@ -118,9 +121,22 @@ class HomeAndTimetableTest {
                 waitFor("08:00")
                 compose.onNodeWithText("2026秋", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("08:00").assertIsDisplayed()
+                val currentMonth = monday.plusWeeks(1).monthValue
+                val awayMonth = monday.plusWeeks(2).monthValue
+                val returnToCurrent = compose.onNodeWithContentDescription("回本周")
+                returnToCurrent.assertDoesNotExist()
+                val currentHeader = weekHeaderBounds(2, currentMonth)
+                captureReviewScreen("v3-week-title-current")
                 compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
                 compose.onNodeWithText("第 3 周").performClick()
-                compose.onNodeWithContentDescription("回本周").assertIsDisplayed()
+                returnToCurrent.assertIsDisplayed()
+                assertSameVerticalBounds(currentHeader, weekHeaderBounds(3, awayMonth))
+                captureReviewScreen("v3-week-title-away")
+                returnToCurrent.performClick()
+                returnToCurrent.assertDoesNotExist()
+                assertSameVerticalBounds(currentHeader, weekHeaderBounds(2, currentMonth))
+                compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
+                compose.onNodeWithText("第 3 周").performClick()
                 compose.onNodeWithContentDescription("当前 5 天视图，切换为 7 天视图").assertIsDisplayed().performClick()
                 compose.onNode(hasText("六") and hasAnyAncestor(hasTestTag("第 3 周课表"))).assertIsDisplayed()
                 val page = hasAnyAncestor(hasTestTag("第 3 周课表"))
@@ -159,6 +175,11 @@ class HomeAndTimetableTest {
                 compose.onNodeWithText("选择日期").assertIsDisplayed()
                 compose.onNodeWithContentDescription("关闭选择第一周的周一").performClick()
                 compose.onNodeWithContentDescription("选择教学周，当前第 4 周").performClick()
+                compose.onNodeWithText("第 9 周").assertIsDisplayed().performClick()
+                compose.onNodeWithContentDescription("查看${finalExam.name}考试详情").assertIsDisplayed()
+                captureReviewScreen("v3-week-title-final-exam")
+                returnToCurrent.performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
                 compose.onNodeWithText("历史快照与对比").performClick()
                 compose.onNodeWithText("当前课表").assertIsDisplayed()
                 compose.onNodeWithText("对比上一份快照").performClick()
@@ -175,5 +196,24 @@ class HomeAndTimetableTest {
 
     private fun waitFor(label: String) {
         compose.waitUntil(5000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun weekHeaderBounds(week: Int, month: Int): Map<String, DpRect> {
+        val page = hasAnyAncestor(hasTestTag("第 $week 周课表"))
+        return mapOf(
+            "周次标题" to compose.onNodeWithContentDescription("选择教学周，当前第 $week 周"),
+            "日期和学期" to compose.onNodeWithText("2026秋", substring = true),
+            "顶栏视图切换" to compose.onNodeWithContentDescription("天视图，切换为", substring = true),
+            "月份表头" to compose.onNode(page and hasText("${month}月")),
+            "星期表头" to compose.onNode(page and hasText("一")),
+        ).mapValues { (_, node) -> node.assertIsDisplayed().getUnclippedBoundsInRoot() }
+    }
+
+    private fun assertSameVerticalBounds(expected: Map<String, DpRect>, actual: Map<String, DpRect>) {
+        for ((label, bounds) in expected) {
+            val measured = actual.getValue(label)
+            assertEquals("$label 的上边缘", bounds.top.value, measured.top.value, 0.5f)
+            assertEquals("$label 的下边缘", bounds.bottom.value, measured.bottom.value, 0.5f)
+        }
     }
 }

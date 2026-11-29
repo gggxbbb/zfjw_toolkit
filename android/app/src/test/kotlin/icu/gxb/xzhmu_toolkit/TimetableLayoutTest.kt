@@ -27,4 +27,15 @@ class TimetableLayoutTest {
             ClassSession("生理学", 2, 1, 3, 4), ClassSession("组织学", 2, 3, 12, 13))
         assertEquals(listOf(OtherWeekCourse(free, listOf(3, 4))), otherWeekCourses(1, rows, exams))
     }
+
+    @Test
+    fun usesTheWeekWhenTheLastTimedExamEnds() {
+        val monday = LocalDate.of(2026, 8, 31)
+        val overnight = Exam("A", "医学考试", "2026-10-04 (23:00-00:30)", "", "", "", "", "")
+        val untimed = overnight.copy(time = "时间待定")
+        val zeroDuration = overnight.copy(time = "2026-11-01 (09:00-09:00)")
+        assertEquals(6, lastExamWeek(monday, listOf(overnight, untimed, zeroDuration)))
+        assertEquals(1, lastExamWeek(monday, listOf(untimed, overnight.copy(time = "2026-08-20 (09:00-11:00)"))))
+        assertEquals(60, lastExamWeek(monday, listOf(overnight.copy(time = "${monday.plusWeeks(60)} (09:00-11:00)"))))
+    }
 }

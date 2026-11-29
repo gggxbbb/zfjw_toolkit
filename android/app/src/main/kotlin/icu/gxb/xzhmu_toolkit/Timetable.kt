@@ -82,6 +82,14 @@ internal fun courseColorOrder(sessions: List<ClassSession>): Map<String, Int> =
 internal data class ExamSlot(val exam: Exam, val day: Int, val start: Int, val end: Int)
 internal data class OtherWeekCourse(val session: ClassSession, val weeks: List<Int>)
 
+internal fun lastExamWeek(monday: LocalDate, exams: List<Exam>): Int {
+    val lastDay = exams.mapNotNull { exam ->
+        exam.end?.takeIf { end -> exam.start?.isBefore(end) == true }?.toLocalDate()
+    }.maxOrNull() ?: return 1
+    val days = ChronoUnit.DAYS.between(monday, lastDay).coerceAtLeast(0)
+    return (days / 7 + 1).coerceAtMost(60).toInt()
+}
+
 internal fun examSlots(term: TimetableTerm, week: Int, exams: List<Exam>): List<ExamSlot> {
     val firstDay = term.dateFor(week, 1)
     val periods = 1..13
@@ -118,7 +126,10 @@ internal fun otherWeekCourses(week: Int, sessions: List<ClassSession>, exams: Li
 
 internal data class TimetableCapture(val term: String, val label: String, val sessions: List<ClassSession>)
 internal data class TimetableVersion(val id: String, val capturedAt: Long, val sessions: List<ClassSession>)
-internal data class TimetableTerm(val id: String, val label: String, val monday: LocalDate, val weeks: Int, val checkedAt: Long) {
+internal data class TimetableTerm(
+    val id: String, val label: String, val monday: LocalDate, val weeks: Int, val checkedAt: Long,
+    val configuredWeeks: Int = weeks,
+) {
     fun weekAt(date: LocalDate): Int = Math.floorDiv(ChronoUnit.DAYS.between(monday, date).toInt(), 7) + 1
     fun dateFor(week: Int, day: Int): LocalDate = monday.plusDays(((week - 1) * 7 + day - 1).toLong())
 }
@@ -126,7 +137,7 @@ internal data class TimetableTerm(val id: String, val label: String, val monday:
 internal fun validateTerm(monday: LocalDate, weeks: Int, lastWeek: Int) {
     require(monday.dayOfWeek == DayOfWeek.MONDAY) { "请选择周一作为学期起始日期" }
     require(weeks in 1..60) { "学期总周数须为 1–60" }
-    require(weeks >= lastWeek) { "总周数不能少于课表的最晚周次 $lastWeek" }
+    require(weeks >= lastWeek) { "总周数至少需要覆盖最后一个课次或考试所在的第 $lastWeek 周" }
 }
 
 private val weekPattern = Regex("""(\d+)(?:-(\d+))?(?:周)?(?:\(([单双])(?:周)?\))?""")
