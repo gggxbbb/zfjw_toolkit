@@ -118,6 +118,8 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     var course by remember { mutableStateOf<ClassSession?>(null) }
     var dismissedAt by rememberSaveable { mutableStateOf<Long?>(null) }
     val pending = model.pendingSync
+    val (_, dormSnapshot) = rememberElectricitySnapshot()
+    val showDormAlert = dormSnapshot.configured && dormSnapshot.alert.hasAlert
     val focus: @Composable () -> Unit = {
         nextClass?.let { UpcomingClassCard(it, now) { course = it.session } }
         if (remainingToday.isNotEmpty()) {
@@ -143,6 +145,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     }
     val overview: @Composable () -> Unit = {
         examEntry()
+        if (dormSnapshot.configured && !showDormAlert) DormElectricityCard { open(Destination.DormElectricity) }
         if (courseChanges.isNotEmpty()) {
             ToolkitCard {
                 Text("未来七天的课表变动", style = MaterialTheme.typography.titleMedium)
@@ -179,14 +182,17 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
                     PendingSyncNotice(pending, dismissedAt != pending.capturedAt,
                         { dismissedAt = pending.capturedAt }, { open(Destination.SyncReview) })
                 }
+                if (showDormAlert) item { DormElectricityCard { open(Destination.DormElectricity) } }
                 if (!hasSchoolData) item {
                     EmptyStateCard("连接数字徐医", "登录后可在这里查看自己的教务数据。", Icons.Rounded.School,
                         preview = { Text("离线课表 · 考表倒计时 · 绩点分析", style = MaterialTheme.typography.labelMedium) }) {
                         Button(onClick = { open(Destination.Sync) }, modifier = Modifier.fillMaxWidth()) { Text("同步教务数据") }
                     }
                 }
-                if (!hasSchoolData) item { examEntry() }
-                else {
+                if (!hasSchoolData) {
+                    if (dormSnapshot.configured && !showDormAlert) item { DormElectricityCard { open(Destination.DormElectricity) } }
+                    item { examEntry() }
+                } else {
                     if (wide) item {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { focus() }

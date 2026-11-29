@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Key
@@ -72,6 +73,20 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     val context = LocalContext.current
     val busy = LocalBusy.current
     val scope = rememberCoroutineScope()
+    val (_, dormSnapshot) = rememberElectricitySnapshot()
+    val dormSubtitle = remember(dormSnapshot) {
+        val latest = dormSnapshot.latest
+        when {
+            !dormSnapshot.configured -> "粘贴企业微信水电链接，查看余额与预测"
+            latest != null -> buildString {
+                val room = dormSnapshot.currentRoom.ifBlank { dormSnapshot.targetRoom?.fullName.orEmpty() }
+                if (room.isNotBlank()) append("$room · ")
+                append("${display(latest.balance, 2)} 度")
+                if (dormSnapshot.alert.hasAlert) append(" · 需注意")
+            }
+            else -> "已绑定学号 ${dormSnapshot.account?.account.orEmpty()}，待刷新"
+        }
+    }
     ToolkitScreen("设置", back) { padding ->
         Content(padding, modifier = Modifier.testTag("设置内容")) {
             item {
@@ -89,6 +104,12 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
                 }
             }
             item { SyncSettings(data.syncPreferences, model) }
+            item {
+                SettingsGroup("宿舍电量") {
+                    SettingsRow("宿舍电量与预警", Icons.Rounded.ElectricBolt, dormSubtitle,
+                        onClick = { if (!busy) open(Destination.DormElectricity) }, trailing = { SettingsArrow() })
+                }
+            }
             item {
                 SettingsGroup("学业目标") {
                     SettingsRow("GPA 目标与最低要求", Icons.Rounded.Flag,

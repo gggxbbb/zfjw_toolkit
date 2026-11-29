@@ -330,6 +330,7 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     Sync("同步教务数据"),
     SyncLogin("登录数字徐医"),
     SyncReview("核对同步结果"),
+    DormElectricity("宿舍电量"),
 }
 
 internal val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error("缺少消息提示组件") }
@@ -446,6 +447,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.Sync.name) { CaptureScreen(null, model, back) }
                         composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
                         composable(Destination.SyncReview.name) { PendingCaptureReviewScreen(model, open, back) }
+                        composable(Destination.DormElectricity.name) { DormElectricitySettingsScreen(back) }
                     }
                     }
                 }
