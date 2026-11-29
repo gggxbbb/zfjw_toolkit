@@ -1,17 +1,12 @@
 package icu.gxb.xzhmu_toolkit
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -58,7 +53,7 @@ private val SyncIndicatorStatus.meaning get() = when (this) {
 }
 
 @Composable
-internal fun SyncStatusButton(model: ToolkitModel, compact: Boolean = false, show: () -> Unit) {
+internal fun SyncStatusButton(model: ToolkitModel, show: () -> Unit) {
     val state = model.backgroundSync
     val status = state.status
     val finished = state.modules.count { it.status == SyncStep.Complete || it.status == SyncStep.Skipped }
@@ -71,49 +66,14 @@ internal fun SyncStatusButton(model: ToolkitModel, compact: Boolean = false, sho
         SyncIndicatorStatus.NeedsAuth -> "数字徐医登录已过期，点击处理"
         else -> "${status.label}，查看同步详情"
     }
-    if (compact) {
-        CompactSyncButton(status, description, show)
-    } else {
-        AnimatedContent(status, Modifier.animateContentSize(), label = "同步状态") { shown ->
-            if (shown in setOf(SyncIndicatorStatus.Idle, SyncIndicatorStatus.Offline, SyncIndicatorStatus.RefreshingSession)) {
-                CompactSyncButton(shown, description, show)
-                return@AnimatedContent
-            }
-            val scheme = MaterialTheme.colorScheme
-            val colors = shown.meaning.colors()
-            val checking = shown == SyncIndicatorStatus.SyncingData
-            Surface(onClick = show, modifier = Modifier.padding(end = 4.dp).semantics { contentDescription = description },
-                shape = CircleShape, color = if (checking) scheme.surfaceContainerHigh else colors.container,
-                contentColor = if (checking) scheme.onSurface else colors.onContainer) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (checking) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    else Icon(when (shown) {
-                        SyncIndicatorStatus.UpToDate -> Icons.Rounded.Check
-                        SyncIndicatorStatus.NeedsAuth -> Icons.Rounded.Lock
-                        SyncIndicatorStatus.PartialOrFailed -> Icons.Rounded.ErrorOutline
-                        else -> Icons.Rounded.Sync
-                    }, null, Modifier.size(14.dp))
-                    Text(when (shown) {
-                        SyncIndicatorStatus.SyncingData -> "$finished/$count"
-                        else -> shown.label
-                    }, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactSyncButton(status: SyncIndicatorStatus, description: String, show: () -> Unit) {
-    IconButton(onClick = show) {
-        val checking = status == SyncIndicatorStatus.SyncingData
-        Box(Modifier.size(26.dp).semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-            if (checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 1.5.dp)
-            Icon(Icons.Rounded.Sync, null, Modifier.size(if (checking) 14.dp else 24.dp))
-            if (status in setOf(SyncIndicatorStatus.NeedsAuth, SyncIndicatorStatus.PartialOrFailed)) {
-                Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(status.meaning.colors().accent, CircleShape))
-            }
+    IconButton(onClick = show, modifier = Modifier.semantics { contentDescription = description }) {
+        when (status) {
+            SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession ->
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            SyncIndicatorStatus.UpToDate -> Icon(Icons.Rounded.Check, null, tint = status.meaning.colors().accent)
+            SyncIndicatorStatus.NeedsAuth -> Icon(Icons.Rounded.Lock, null, tint = status.meaning.colors().accent)
+            SyncIndicatorStatus.PartialOrFailed -> Icon(Icons.Rounded.ErrorOutline, null, tint = status.meaning.colors().accent)
+            else -> Icon(Icons.Rounded.Sync, null)
         }
     }
 }

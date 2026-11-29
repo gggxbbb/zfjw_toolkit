@@ -412,10 +412,10 @@ private fun ToolkitApp(model: ToolkitModel) {
                         Icon(Icons.Rounded.Settings, "设置")
                     }
                 }
-                val renderRoot: @Composable (Boolean, @Composable () -> Unit) -> Unit = { compactSync, content ->
+                val renderRoot: @Composable (@Composable () -> Unit) -> Unit = { content ->
                     val actions: @Composable RowScope.() -> Unit = {
                         if (!wide) {
-                            SyncStatusButton(model, compact = compactSync, show = showSync)
+                            SyncStatusButton(model, showSync)
                             settings()
                         }
                     }
@@ -432,7 +432,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                                 enabled = !model.busy, label = { Text(destination.title) })
                         }
                         Spacer(Modifier.weight(1f))
-                        SyncStatusButton(model, compact = true, show = showSync)
+                        SyncStatusButton(model, showSync)
                         settings()
                     }
                     Box(Modifier.weight(1f).fillMaxSize()) {
@@ -452,13 +452,14 @@ private fun ToolkitApp(model: ToolkitModel) {
                     ) {
                         composable(Destination.Home.name) {
                             if (data == null) {
-                                ToolkitScreen(homeDateTitle(LocalDate.now(campusZone))) { padding ->
+                                val today = LocalDate.now(campusZone)
+                                ToolkitScreen(homeDateTitle(today), titleContent = { HomeDateHeading(today, null) }) { padding ->
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
-                            } else renderRoot(false) { HomeScreen(data, model, open) }
+                            } else renderRoot { HomeScreen(data, model, open) }
                         }
-                        composable(Destination.Grades.name) { data?.let { renderRoot(true) { AcademicScreen(it, model, open, showHiddenGrades) } } }
-                        composable(Destination.Timetable.name) { data?.let { renderRoot(true) { TimetableScreen(it, model, open) } } }
+                        composable(Destination.Grades.name) { data?.let { renderRoot { AcademicScreen(it, model, open, showHiddenGrades) } } }
+                        composable(Destination.Timetable.name) { data?.let { renderRoot { TimetableScreen(it, model, open) } } }
                         composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
                         composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open, back) } }
                         composable("${Destination.ManageGrades.name}?hidden={hidden}", arguments = listOf(navArgument("hidden") {

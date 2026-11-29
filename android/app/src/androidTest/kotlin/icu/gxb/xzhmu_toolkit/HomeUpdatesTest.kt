@@ -25,6 +25,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,16 +41,19 @@ class HomeUpdatesTest {
         try {
             val backup = runBlocking { store.exportBackup() }
             try {
-                val monday = LocalDate.of(2026, 8, 31)
+                val monday = LocalDate.of(2040, 9, 3)
                 val sunday = monday.plusDays(6)
                 val holiday = monday.plusWeeks(3)
                 val now = mutableStateOf(sunday.atTime(8, 39))
                 val oldTerm = TimetableCapture("home-summer", "暑期学期", listOf(ClassSession("内科见习", 1, 7, 1, 1)))
+                val wednesdayClass = ClassSession("内科学2", 1, 3, 3, 4, location = "四大（西区）")
                 val nextTerm = TimetableCapture("home-fall", "秋季学期", listOf(ClassSession("人体解剖学", 1, 1, 1, 2),
-                    ClassSession("神经病学", 1, 1, 6, 8), ClassSession("医学实验", 1, 1, 11, 12)))
+                    ClassSession("神经病学", 1, 1, 6, 8), ClassSession("医学实验", 1, 1, 11, 12), wednesdayClass))
                 val exam = Exam("E1", "假期补考", "$holiday (13:30-15:00)", "东校区", "", "", "", "")
                 var destination: Destination? = null
                 val data = runBlocking {
+                    database.dao().clearPending()
+                    database.dao().clearChanges()
                     store.saveTimetable(oldTerm, monday, 1, null)
                     store.saveTimetable(nextTerm, monday.plusWeeks(1), 1, null)
                     store.saveExams(ExamCapture(nextTerm.term, nextTerm.label, listOf(exam)))
@@ -77,13 +81,14 @@ class HomeUpdatesTest {
                 assertFirst(HomeCard.Classes)
                 compose.runOnUiThread { now.value = sunday.atTime(8, 40) }
                 waitForText("明日课程")
+                compose.onNodeWithText("3 个课次").assertIsDisplayed()
                 for (label in listOf("上午", "下午", "晚上")) {
                     compose.onNodeWithTag("首页内容").performScrollToNode(hasText(label))
                     compose.onNodeWithText(label).assertIsDisplayed()
                 }
                 compose.onNodeWithContentDescription("查看医学实验课次详情").performClick()
                 compose.onNodeWithContentDescription("关闭医学实验").assertIsDisplayed().performClick()
-                compose.onNodeWithTag("首页内容").performScrollToIndex(0)
+                compose.onNodeWithTag("首页内容").performScrollToNode(hasText("查看课表"))
                 compose.onNodeWithText("查看课表").performClick()
                 compose.runOnIdle {
                     val model = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
@@ -91,6 +96,29 @@ class HomeUpdatesTest {
                     assertEquals(nextTerm.term, model.selectedTerm)
                     assertEquals(1, model.selectedWeek)
                 }
+                val wednesday = sunday.plusDays(3)
+                val details = "查看${wednesdayClass.name}课次详情"
+                compose.runOnUiThread { now.value = wednesday.minusDays(2).atTime(22, 0) }
+                waitForText("明天无课")
+                compose.onNodeWithText("下次上课 · ${homeDateTitle(wednesday)}").assertIsDisplayed()
+                compose.onNodeWithContentDescription(details).performClick()
+                compose.onNodeWithContentDescription("关闭${wednesdayClass.name}").assertIsDisplayed().performClick()
+                compose.runOnUiThread { now.value = wednesday.minusDays(1).atTime(22, 0) }
+                waitForText("上午")
+                fun textBounds(label: String) = compose.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                val heading = textBounds("明日课程")
+                val badge = textBounds("上午")
+                val name = textBounds(wednesdayClass.name)
+                val classTime = textBounds(wednesdayClass.timeText)
+                val room = textBounds(wednesdayClass.location)
+                assertTrue(heading.right <= badge.left && heading.top < badge.bottom && badge.top < heading.bottom)
+                assertTrue(heading.bottom <= name.top && name.bottom <= classTime.top && classTime.bottom <= room.top)
+                assertTrue(room.bottom <= textBounds("查看课表").top)
+                compose.onNodeWithContentDescription(details).performClick()
+                compose.onNodeWithContentDescription("关闭${wednesdayClass.name}").assertIsDisplayed().performClick()
+                compose.runOnIdle { destination = null }
+                compose.onNodeWithText("查看课表").performClick()
+                compose.runOnIdle { assertEquals(Destination.Timetable, destination) }
                 compose.runOnUiThread { now.value = holiday.atTime(13, 30) }
                 waitForText("进行中")
                 assertFirst(HomeCard.Exam)

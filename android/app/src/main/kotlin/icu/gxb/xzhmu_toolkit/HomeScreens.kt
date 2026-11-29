@@ -75,6 +75,19 @@ private val shortTime = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val shortDate = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
 internal fun homeDateTitle(date: LocalDate) = "${date.format(shortDate)} · ${weekdays[date.dayOfWeek.value - 1]}"
 
+@Composable
+internal fun HomeDateHeading(date: LocalDate, week: Int?) {
+    val weekday = weekdays[date.dayOfWeek.value - 1]
+    Column {
+        Text(date.format(shortDate), style = MaterialTheme.typography.titleLarge)
+        Text(
+            if (week == null) weekday else "$weekday · 第 $week 周",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 private fun relativeDate(date: LocalDateTime, today: LocalDate): String {
     val day = when (date.toLocalDate()) {
         today -> "今天"
@@ -165,7 +178,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     }
     ToolkitScreen(
         title = homeDateTitle(today),
-        titleBadge = { term?.let { StatusPill("第 ${it.weekAt(today)} 周", Meaning.Info) } },
+        titleContent = { HomeDateHeading(today, term?.weekAt(today)) },
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             val wide = maxWidth >= 840.dp
@@ -281,18 +294,72 @@ private fun HomeClasses(
                 ClassRows(agenda.classes.drop(1), changes, courseColors, details)
             }
         }
-        is HomeAgenda.Tomorrow -> ToolkitCard {
-            AgendaHeading(if (agenda.classes.isEmpty()) "明天无课" else "明日课程", timetable)
-            for ((period, group) in agenda.classes.groupBy {
-                when (it.session.start) { in 1..5 -> "上午"; in 6..10 -> "下午"; else -> "晚上" }
-            }) {
-                Text(period, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                ClassRows(group, changes, courseColors, details)
+        is HomeAgenda.Tomorrow -> TomorrowClassesCard(agenda, changes, timetable, details)
+    }
+}
+
+private fun CampusClass.dayPeriod() = when (session.start) {
+    in 1..5 -> "上午"
+    in 6..10 -> "下午"
+    else -> "晚上"
+}
+
+@Composable
+private fun TomorrowClassesCard(agenda: HomeAgenda.Tomorrow, changes: Map<CampusClass, List<AcademicChange>>,
+    timetable: () -> Unit, details: (CampusClass) -> Unit) {
+    val single = agenda.classes.singleOrNull()
+    val badge = when {
+        single != null -> single.dayPeriod()
+        agenda.classes.isNotEmpty() -> "${agenda.classes.size} 个课次"
+        else -> null
+    }
+    ToolkitCard(
+        onClick = single?.let { item -> { details(item) } },
+        modifier = if (single == null) Modifier else Modifier.semantics { contentDescription = "查看${single.session.name}课次详情" },
+    ) {
+        HomeSummaryCardHeader(Icons.Rounded.CalendarMonth, "明日课程",
+            badge = badge?.let { label -> { StatusPill(label, Meaning.Info) } })
+        when {
+            single != null -> {
+                val session = single.session
+                Text(session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                IconLine(Icons.Rounded.AccessTime, session.timeText)
+                if (session.location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, session.location)
+                AttachedChangeSummary(changes[single].orEmpty())
             }
-            agenda.next?.let {
-                Text("下次上课 · ${homeDateTitle(it.date)}", style = MaterialTheme.typography.labelLarge)
-                ClassRows(listOf(it), changes, courseColors, details)
+            agenda.classes.isEmpty() -> {
+                Text("明天无课", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                agenda.next?.let { next ->
+                    Text("下次上课 · ${homeDateTitle(next.date)}", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TomorrowCourseRow(next, changes[next].orEmpty()) { details(next) }
+                }
             }
+            else -> for ((period, courses) in agenda.classes.groupBy(CampusClass::dayPeriod)) {
+                Column {
+                    Text(period, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    for (item in courses) TomorrowCourseRow(item, changes[item].orEmpty()) { details(item) }
+                }
+            }
+        }
+        TextButton(onClick = timetable) { Text("查看课表") }
+    }
+}
+
+@Composable
+private fun TomorrowCourseRow(item: CampusClass, changes: List<AcademicChange>, open: () -> Unit) {
+    val session = item.session
+    Surface(onClick = open, shape = MaterialTheme.shapes.small, color = Color.Transparent,
+        modifier = Modifier.semantics { contentDescription = "查看${session.name}课次详情" }) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(session.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(session.timeText, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (session.location.isNotBlank()) Text(session.location, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AttachedChangeSummary(changes)
         }
     }
 }

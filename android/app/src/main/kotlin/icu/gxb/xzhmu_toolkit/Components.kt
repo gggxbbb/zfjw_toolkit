@@ -107,7 +107,6 @@ internal fun ToolkitScreen(
     title: String,
     back: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
-    titleBadge: (@Composable () -> Unit)? = null,
     titleContent: (@Composable () -> Unit)? = null,
     floatingActionButton: @Composable () -> Unit = {},
     loading: Boolean = false,
@@ -118,10 +117,7 @@ internal fun ToolkitScreen(
     val dockSpacing = LocalDockSpacing.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val heading: @Composable () -> Unit = titleContent ?: {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            titleBadge?.invoke()
-        }
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     val navigation: @Composable () -> Unit = {
         if (back != null) IconButton(onClick = back, enabled = !busy) {

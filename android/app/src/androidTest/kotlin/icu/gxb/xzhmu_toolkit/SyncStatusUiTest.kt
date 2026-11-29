@@ -1,6 +1,8 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -13,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +28,7 @@ import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,8 +56,11 @@ class SyncStatusUiTest {
 
     @Test
     fun opensStatusCenterAndPersistsSelectedInterval() = withStore { store, _ ->
-        waitFor("同步教务数据")
-        compose.onNodeWithText(homeDateTitle(LocalDate.now(campusZone))).assertIsDisplayed()
+        val today = LocalDate.now(campusZone)
+        val weekday = weekdays[today.dayOfWeek.value - 1]
+        val week = runBlocking { store.load().terms.homeTermAt(today)?.weekAt(today) }
+        assertCompleteLine("${today.monthValue}月${today.dayOfMonth}日")
+        assertCompleteLine(if (week == null) weekday else "$weekday · 第 $week 周")
         compose.onNodeWithContentDescription("查看教务数据同步").performClick()
         compose.onNodeWithText("教务数据同步").assertIsDisplayed()
         compose.onNodeWithText("立即同步全部").assertIsDisplayed()
@@ -70,6 +78,52 @@ class SyncStatusUiTest {
         assertEquals(6, runBlocking { store.load().syncPreferences.intervalHours })
         captureReviewScreen("sync-settings")
     }
+
+    @Test
+    fun keepsBothHomeTitleLinesVisibleWithCurrentSyncAndSettingsActions() = withStore { store, model ->
+        val today = LocalDate.now(campusZone)
+        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(12)
+        val timetable = TimetableCapture("home-header", "秋季学期",
+            listOf(ClassSession("临床医学", 13, today.dayOfWeek.value, 1, 2)))
+        runBlocking { store.saveTimetable(timetable, monday, 16, null) }
+        runBlocking(Dispatchers.Main) { model.startOnlineSave(CaptureBatch(timetable = timetable), emptyList()).await() }
+
+        val caption = "${weekdays[today.dayOfWeek.value - 1]} · 第 13 周"
+        waitFor(caption)
+        val dateBounds = assertCompleteLine("${today.monthValue}月${today.dayOfMonth}日")
+        val weekBounds = assertCompleteLine(caption)
+        val sync = compose.onNodeWithContentDescription("已是最新，查看同步详情").assertHasClickAction().assertIsDisplayed()
+        val settings = compose.onNodeWithContentDescription("设置").assertHasClickAction().assertIsDisplayed()
+        val syncBounds = sync.getUnclippedBoundsInRoot()
+        val settingsBounds = settings.getUnclippedBoundsInRoot()
+        assertTrue(dateBounds.bottom <= weekBounds.top)
+        assertEquals(dateBounds.left.value, weekBounds.left.value, 1f)
+        if (compose.activity.resources.configuration.screenWidthDp < 840) {
+            assertTrue(maxOf(dateBounds.right, weekBounds.right) <= syncBounds.left)
+            assertTrue(syncBounds.right <= settingsBounds.left)
+        } else {
+            assertTrue(syncBounds.right <= dateBounds.left)
+            assertTrue(settingsBounds.right <= weekBounds.left)
+        }
+        sync.performClick()
+        compose.onNodeWithText("教务数据同步").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭教务数据同步").performClick()
+        settings.performClick()
+        compose.onNodeWithTag("设置内容").assertIsDisplayed()
+    }
+
+    private fun assertCompleteLine(expected: String) = compose.onNodeWithText(expected, useUnmergedTree = true)
+        .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
+            val results = mutableListOf<TextLayoutResult>()
+            assertTrue(getLayout(results))
+            val layout = results.single()
+            assertEquals(expected, layout.layoutInput.text.text)
+            assertEquals(1, layout.lineCount)
+            assertFalse("$expected 出现省略号", layout.isLineEllipsized(0))
+            assertEquals(expected.length, layout.getLineEnd(0, visibleEnd = true))
+            assertTrue("$expected 超出控件宽度", layout.getLineLeft(0) >= 0 && layout.getLineRight(0) <= layout.size.width + 1)
+            assertTrue("$expected 超出控件高度", layout.getLineBottom(0) <= layout.size.height + 1)
+        }.getUnclippedBoundsInRoot()
 
     @Test
     fun showsSavedTeachingPlanAndSyncTimeAfterReopening() = withStore { store, model ->
