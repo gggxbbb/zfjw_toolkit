@@ -184,7 +184,12 @@ internal fun TimetableScreen(
             BoxWithConstraints {
                 val viewport = maxHeight - padding.calculateTopPadding() - padding.calculateBottomPadding() - LocalDockSpacing.current
                 val rowHeight = ((viewport - 12.dp - weekHeaderHeight - periodGap * 2) / 12).coerceIn(46.dp, 50.dp)
-                Content(padding, maxWidth = 1120.dp) {
+                val showingWeek = term != null && !history
+                Content(
+                    padding,
+                    maxWidth = if (showingWeek) Dp.Infinity else 1120.dp,
+                    horizontalPadding = if (showingWeek) 0.dp else 16.dp,
+                ) {
                 when {
                     term == null -> item {
                         EmptyStateCard("暂无课表", "同步后可离线查看每周课次。", Icons.Rounded.CalendarViewWeek) {
@@ -360,7 +365,7 @@ private fun WeekPager(
             if (showOther) otherWeekCourses(selectedWeek, sessions, tests) else emptyList()
         }
         val blocks = remember(classes, tests) { classes.map { WeekBlock.Course(it) } + tests.map { WeekBlock.Test(it) } }
-        Column(Modifier.testTag("第 ${index + 1} 周课表")) {
+        Column(Modifier.fillMaxWidth().testTag("第 ${index + 1} 周课表").padding(horizontal = 8.dp)) {
             WeekGrid(term, selectedWeek, now, days, blocks, other, colorOrder, rowHeight, openOther, open)
         }
     }

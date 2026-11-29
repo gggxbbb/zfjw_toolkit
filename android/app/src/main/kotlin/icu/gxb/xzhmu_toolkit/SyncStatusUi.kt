@@ -126,6 +126,7 @@ internal fun SyncStatusSheet(model: ToolkitModel, dismiss: () -> Unit, open: (De
     val data = model.data
     val storedTimes = mapOf(
         CaptureKind.Grades to data?.gradeHistory?.firstOrNull()?.capturedAt,
+        CaptureKind.Plan to data?.rawPlan?.savedAt,
         CaptureKind.Exams to data?.exams?.maxOfOrNull(ExamSchedule::checkedAt),
         CaptureKind.Timetable to data?.terms?.maxOfOrNull(TimetableTerm::checkedAt),
     )
@@ -164,7 +165,9 @@ internal fun SyncStatusSheet(model: ToolkitModel, dismiss: () -> Unit, open: (De
             val historical = storedTimes[module.kind]
             val checked = module.checkedAt ?: historical
             val idle = state.status !in setOf(SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession)
-            val summary = module.summary.ifBlank { if (idle && historical != null && module.status == SyncStep.Pending) "已同步" else module.status.text }
+            val hasHistory = historical != null || (module.kind == CaptureKind.Plan && data?.rawPlan != null)
+            val restored = state.status != SyncIndicatorStatus.SyncingData && module.status == SyncStep.Pending && hasHistory
+            val summary = module.summary.ifBlank { if (restored) "已同步" else module.status.text }
             ToolkitCard(onClick = if (idle && !busy) ({ open(module.kind.destination) }) else null) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

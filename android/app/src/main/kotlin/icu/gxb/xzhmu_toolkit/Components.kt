@@ -152,6 +152,7 @@ internal fun Content(
     bottomSpacing: Dp = 24.dp,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
+    horizontalPadding: Dp = 16.dp,
     items: LazyListScope.() -> Unit,
 ) {
     val dockSpacing = LocalDockSpacing.current
@@ -159,7 +160,7 @@ internal fun Content(
         LazyColumn(
             state = state,
             modifier = modifier.widthIn(max = maxWidth).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp,
+            contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, top = 12.dp,
                 bottom = maxOf(bottomSpacing, dockSpacing)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = items,

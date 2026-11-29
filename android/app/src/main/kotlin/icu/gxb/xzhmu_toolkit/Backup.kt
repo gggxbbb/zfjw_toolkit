@@ -250,11 +250,12 @@ private fun validatePreferences(settings: JSONObject) {
             }
             teachingPlanKey -> {
                 val plan = settings.getJSONObject(key)
-                plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"), listOf("sourceId"))
+                plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"), listOf("sourceId", "savedAt"))
                 plan.string("programName")
                 plan.nonnegative("graduationCredits")
                 plan.getJSONArray("courses").objects().forEach(::validateCourse)
                 if (plan.has("sourceId")) plan.string("sourceId", nonempty = true)
+                if (plan.has("savedAt")) plan.put("savedAt", timestamp(plan.string("savedAt")).toString())
             }
             recordOverridesKey, planOverridesKey -> validateOverrides(settings.getJSONObject(key), key == planOverridesKey)
             else -> settings.nonnegative(key)

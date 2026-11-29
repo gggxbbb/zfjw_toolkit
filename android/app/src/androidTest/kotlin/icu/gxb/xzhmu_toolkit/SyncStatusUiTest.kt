@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -18,11 +19,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,6 +70,41 @@ class SyncStatusUiTest {
         scrollSettings("同步与会话")
         assertEquals(6, runBlocking { store.load().syncPreferences.intervalHours })
         captureReviewScreen("sync-settings")
+    }
+
+    @Test
+    fun showsSavedTeachingPlanAndSyncTimeAfterReopening() = withStore { store, model ->
+        val plan = TeachingPlan("临床医学", 4.0, listOf(PlannedCourse("MED01", "解剖学", 4.0, "2026", "1", "是")))
+        runBlocking {
+            store.setSetting(autoSyncOnLaunchFlag, false)
+            store.setSetting(keepSessionAliveFlag, false)
+            store.setSetting(teachingPlanKey, plan.toJson())
+        }
+        compose.runOnIdle { model.refresh() }
+        compose.waitUntil(5000) { compose.runOnIdle { model.data?.rawPlan == plan } }
+        val planRow = hasClickAction() and hasText("教学计划")
+        compose.onNodeWithContentDescription("查看教务数据同步").performClick()
+        val legacyRow = compose.onNode(planRow and hasText("已同步"))
+        legacyRow.assertIsDisplayed()
+        assertEquals(setOf("教学计划", "已同步"), legacyRow.fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }.toSet())
+        compose.onNodeWithContentDescription("关闭教务数据同步").performClick()
+
+        val savedAt = runBlocking {
+            store.saveCapture(CaptureBatch(plan = plan), null, null, 1)
+            checkNotNull(store.load().rawPlan?.savedAt)
+        }
+        compose.runOnIdle { compose.activity.viewModelStore.clear() }
+        compose.activityRule.scenario.recreate()
+        val reopened = compose.runOnIdle { ViewModelProvider(compose.activity)[ToolkitModel::class.java] }
+        assertNotSame(model, reopened)
+        compose.waitUntil(5000) { compose.runOnIdle { reopened.data?.rawPlan?.savedAt == savedAt } }
+        compose.onNodeWithContentDescription("查看教务数据同步").performClick()
+        val savedTime = Instant.ofEpochSecond(savedAt).atZone(campusZone)
+        val timeLabel = if (savedTime.toLocalDate() == LocalDate.now(campusZone)) {
+            "今天 ${savedTime.format(DateTimeFormatter.ofPattern("HH:mm"))} · "
+        } else instantLabel(savedAt)
+        compose.onNode(planRow and hasText("已同步") and hasText(timeLabel, substring = true)).assertIsDisplayed()
+        captureReviewScreen("sync-plan-reopened")
     }
 
     @Test

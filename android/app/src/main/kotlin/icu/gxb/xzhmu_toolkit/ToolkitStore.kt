@@ -273,7 +273,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
 
     suspend fun saveCapture(batch: CaptureBatch, review: TimetableReview?, monday: LocalDate?, weeks: Int) = db.withTransaction {
         batch.grades?.let { saveGrades(batch.gradeSource, it) }
-        batch.plan?.let { setSetting(teachingPlanKey, it.toJson()) }
+        batch.plan?.let { setSetting(teachingPlanKey, it.copy(savedAt = Instant.now().epochSecond).toJson()) }
         batch.exams?.let { saveExams(it) }
         batch.timetable?.let { capture ->
             checkNotNull(review) { "请先核对课表" }

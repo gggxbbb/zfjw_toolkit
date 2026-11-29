@@ -2,6 +2,7 @@ package icu.gxb.xzhmu_toolkit
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 
 internal fun jsonObject(vararg fields: Pair<String, Any?>) =
     JSONObject().apply { fields.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) } }
@@ -151,17 +152,22 @@ internal data class PlannedCourse(
 
 internal data class TeachingPlan(
     val programName: String, val graduationCredits: Double, val courses: List<PlannedCourse>, val sourceId: String? = null,
+    val savedAt: Long? = null,
 ) {
     fun toJson() = jsonObject(
         "programName" to programName, "graduationCredits" to graduationCredits,
         "courses" to JSONArray(courses.map(PlannedCourse::toJson)),
-    ).apply { sourceId?.let { put("sourceId", it) } }
+    ).apply {
+        sourceId?.let { put("sourceId", it) }
+        savedAt?.let { put("savedAt", Instant.ofEpochSecond(it).toString()) }
+    }
 
     companion object {
         fun fromJson(json: JSONObject) = TeachingPlan(
             json.text("programName"), json.optDouble("graduationCredits", 0.0),
             json.optJSONArray("courses")?.objects().orEmpty().map(PlannedCourse::fromJson),
             json.value("sourceId") as String?,
+            (json.value("savedAt") as String?)?.let { Instant.parse(it).epochSecond },
         )
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.DpRect
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -120,6 +123,18 @@ class HomeAndTimetableTest {
                 captureReviewScreen("home-gpa")
                 compose.onNodeWithContentDescription("课表").performClick()
                 waitFor("08:00")
+                val weekPager = compose.onNodeWithTag("周课表")
+                val screen = compose.onRoot().getUnclippedBoundsInRoot()
+                val pagerBounds = weekPager.getUnclippedBoundsInRoot()
+                val (leftInset, rightInset) = compose.runOnIdle {
+                    val density = compose.activity.resources.displayMetrics.density
+                    val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                        ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                    (insets?.left ?: 0) / density to (insets?.right ?: 0) / density
+                }
+                assertEquals(screen.right.value - rightInset, pagerBounds.right.value, 1f)
+                if (width < 840) assertEquals(screen.left.value + leftInset, pagerBounds.left.value, 1f)
+                else assertTrue(pagerBounds.left.value > screen.left.value + leftInset)
                 compose.onNodeWithText("2026秋", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("08:00").assertIsDisplayed()
                 val currentMonth = monday.plusWeeks(1).monthValue
@@ -190,7 +205,7 @@ class HomeAndTimetableTest {
                 compose.onNodeWithContentDescription("${firstOverlap.name}，${firstOverlap.whenText}，平台调课，2 个课次时间冲突").performClick()
                 val sheet = if (width >= 840) firstOverlap.name else "时间冲突课次"
                 compose.onNodeWithContentDescription("关闭$sheet").assertIsDisplayed().performClick()
-                compose.onNodeWithTag("周课表").performTouchInput { swipeLeft() }
+                weekPager.performTouchInput { swipeLeft() }
                 compose.onNodeWithContentDescription("选择教学周，当前第 4 周").assertIsDisplayed().performClick()
                 compose.onNodeWithText("学期设置").performClick()
                 compose.onNodeWithText(monday.toString()).performClick()

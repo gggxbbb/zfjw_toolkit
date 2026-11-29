@@ -243,7 +243,10 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
             sessionCheckedAt = now,
             lastSuccessAt = now,
             modules = backgroundSync.modules.map { module ->
-                if (batch.contains(module.kind)) module.copy(status = SyncStep.Complete, checkedAt = now, summary = "已同步") else module
+                if (batch.contains(module.kind)) {
+                    val checkedAt = if (module.kind == CaptureKind.Plan) data?.rawPlan?.savedAt else now
+                    module.copy(status = SyncStep.Complete, checkedAt = checkedAt, summary = "已同步")
+                } else module
             },
             issues = issues,
         )
@@ -254,7 +257,13 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         backgroundSync = backgroundSync.copy(
             status = if (review.issues.isEmpty()) SyncIndicatorStatus.Idle else SyncIndicatorStatus.PartialOrFailed,
             lastSuccessAt = Instant.now().epochSecond,
-            modules = backgroundSync.modules.map { if (review.batch.contains(it.kind)) it.copy(summary = "已保存") else it },
+            modules = backgroundSync.modules.map { module ->
+                when {
+                    !review.batch.contains(module.kind) -> module
+                    module.kind == CaptureKind.Plan -> module.copy(status = SyncStep.Complete, checkedAt = data?.rawPlan?.savedAt, summary = "已同步")
+                    else -> module.copy(summary = "已保存")
+                }
+            },
         )
     }
 
