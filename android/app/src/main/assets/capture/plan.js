@@ -4,7 +4,7 @@
   window.__zfjwPlanRunId = runId;
   window.__zfjwPlanExpanded = false;
   window.__zfjwPlanLoaded = false;
-  window.__zfjwPlanIncomplete = null;
+  var expectedCourses = null;
   var requestedPlanId = window.__toolkitPlanId;
   function clean(v) { return String(v == null ? '' : v).replace(/[\s\u200b-\u200f\ufeff]/g, '').trim(); }
   function sourceId(grid, row) {
@@ -90,8 +90,21 @@
       window.__zfjwPlanExpanded = true;
       reloadTicks = 0;
       report({status:'progress', message:'正在采集全部课程信息…'});
-      q.one('jqGridLoadComplete.zfjwPlanCapture', function () {
-        if (window.__zfjwPlanRunId === runId) window.__zfjwPlanLoaded = true;
+      q.one('jqGridLoadComplete.zfjwPlanCapture', function (_, response) {
+        if (window.__zfjwPlanRunId !== runId) return;
+        var type = q.jqGrid('getGridParam', 'datatype');
+        var reader = q.jqGrid('getGridParam', type === 'local' ? 'localReader' : 'jsonReader');
+        var read = field => $.jgrid.getAccessor(response, reader[field]);
+        var count = String(read('records')).trim();
+        var pages = String(read('total')).trim();
+        var items = read('root');
+        if (!/^\d+$/.test(count) || pages !== '1' || !Array.isArray(items) || items.length !== Number(count) || !items.length) {
+          clearInterval(timer);
+          report({status:'error', message:'学校未返回完整的教学计划课程'});
+          return;
+        }
+        expectedCourses = items.length;
+        window.__zfjwPlanLoaded = true;
       });
       q.jqGrid('setGridParam', {rowNum: 5000, page: 1}).trigger('reloadGrid');
       return;
@@ -105,20 +118,10 @@
       return;
     }
     var rows = q.jqGrid('getGridParam', 'data') || [];
-    var expected = Number(q.jqGrid('getGridParam', 'records')) || 0;
-    var lastPage = Number(q.jqGrid('getGridParam', 'lastpage')) || 1;
-    if ((expected && rows.length < expected) || lastPage > 1) {
-      window.__zfjwPlanIncomplete = {actual: rows.length, expected: expected};
-      rows = [];
-    }
     // 部分正方版本只渲染 jqGrid DOM，不填充 data 参数；此时按列名回退。
-    if (!rows.length) {
+    if (rows.length !== expectedCourses) {
       rows = [];
       var domRows = document.querySelectorAll('#kcxxGrid tr.jqgrow');
-      if ((expected && domRows.length < expected) || lastPage > 1) {
-        window.__zfjwPlanIncomplete = {actual: domRows.length, expected: expected};
-        domRows = [];
-      }
       for (var i = 0; i < domRows.length; i++) {
         var domRow = {};
         var cells = domRows[i].querySelectorAll('td[aria-describedby^="kcxxGrid_"]');
@@ -126,20 +129,12 @@
           var key = cells[j].getAttribute('aria-describedby').slice('kcxxGrid_'.length);
           domRow[key] = clean(cells[j].textContent);
         }
-        if (domRow.kch || domRow.kcmc) rows.push(domRow);
+        rows.push(domRow);
       }
     }
-    if (!rows.length) {
-      if (reloadTicks > 120) {
-        var partial = window.__zfjwPlanIncomplete;
-        clearInterval(timer);
-        report({
-          status:'error',
-          message:partial
-            ? '课程尚未完整加载：已加载 ' + partial.actual + ' / ' + partial.expected + ' 门，请重新采集'
-            : '课程表加载完成但无课程数据，请确认已选定教学计划后重新采集'
-        });
-      }
+    if (rows.length !== expectedCourses) {
+      clearInterval(timer);
+      report({status:'error', message:'教学计划的课程数与学校返回的总数不符'});
       return;
     }
     var result = rows.map(function (row) { var out = {}; for (var k in row) out[k] = clean(row[k]); return out; });

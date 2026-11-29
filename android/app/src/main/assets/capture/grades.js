@@ -1,154 +1,74 @@
 (function () {
-  'use strict';
   if (window.__zfjwCaptureTimer) clearInterval(window.__zfjwCaptureTimer);
-  var runId = (window.__zfjwCaptureRunId || 0) + 1;
+  const runId = (window.__zfjwCaptureRunId || 0) + 1;
   window.__zfjwCaptureRunId = runId;
-  window.__zfjwQueried = false;
-  window.__zfjwQueryLoaded = false;
-  window.__zfjwIncomplete = null;
+  let attempts = 0;
+  let requested = false;
+  let sourceRows = null;
 
-  function report(payload) {
-    if (window.__zfjwCaptureRunId !== runId) return;
-    try {
-      window.toolkitCapture.postMessage(JSON.stringify(payload));
-    } catch (e) { /* 桥未就绪则静默 */ }
+  function finish(payload) {
+    clearInterval(timer);
+    if (window.__zfjwCaptureRunId === runId) window.toolkitCapture.postMessage(JSON.stringify(payload));
   }
 
-  function clean(v) {
-    return String(v == null ? '' : v).replace(/[\p{Cf}\p{Zs}]/gu, '').trim();
+  function clean(value) {
+    return String(value ?? '').replace(/[\p{Cf}\p{Zs}]/gu, '').trim();
   }
 
-  // 与油猴一致：优先 jqGrid 原始 JSON（不受列顺序/渲染时序影响），
-  // 缺关键列（sfxwkc/bfzcj 仅由 formatter 渲染）时回退 DOM 解析。
-  function extract() {
-    try {
-      var jq = window.jQuery;
-      if (jq && jq.fn && jq.fn.jqGrid) {
-        var q = jq('#tabGrid');
-        var data = q.jqGrid('getGridParam', 'data');
-        if (data && data.length) {
-          var expected = Number(q.jqGrid('getGridParam', 'records')) || 0;
-          var lastPage = Number(q.jqGrid('getGridParam', 'lastpage')) || 1;
-          if ((expected && data.length < expected) || lastPage > 1) {
-            window.__zfjwIncomplete = { actual: data.length, expected: expected };
-            return null;
-          }
-          var rows = [];
-          for (var i = 0; i < data.length; i++) {
-            var row = {};
-            for (var k in data[i]) {
-              if (data[i][k] != null) row[k] = clean(data[i][k]);
-            }
-            if (row.kch || row.kcmc) rows.push(row);
-          }
-          if (rows.length &&
-              rows[0].sfxwkc !== undefined &&
-              rows[0].bfzcj !== undefined) {
-            return { status: 'ok', path: 'data', rows: rows };
-          }
+  function completeRows($, grid, response) {
+    const type = grid.jqGrid('getGridParam', 'datatype');
+    const reader = grid.jqGrid('getGridParam', type === 'local' ? 'localReader' : 'jsonReader');
+    const read = field => $.jgrid.getAccessor(response, reader[field]);
+    const records = String(read('records')).trim();
+    const pages = String(read('total')).trim();
+    const rows = read('root');
+    if (!/^\d+$/.test(records) || pages !== '1' || !Array.isArray(rows) || !rows.length || rows.length !== Number(records)) return null;
+    return rows;
+  }
+
+  const timer = window.__zfjwCaptureTimer = setInterval(() => {
+    if (++attempts > 100) {
+      finish({status: 'error', message: '等待完整成绩超时，请重新采集'});
+      return;
+    }
+    const $ = window.jQuery;
+    const table = document.getElementById('tabGrid');
+    if (!$?.fn?.jqGrid || !table?.p || !table.grid?.hDiv || table.grid.hDiv.loading) return;
+    const grid = $(table);
+    if (!requested) {
+      const year = document.getElementById('xnm');
+      const term = document.getElementById('xqm');
+      const search = document.getElementById('search_go');
+      requested = true;
+      for (const select of [year, term, document.getElementById('kcbjdm_cx')]) {
+        if (select) {
+          select.value = '';
+          $(select).trigger('chosen:updated');
         }
       }
-    } catch (e) { /* 落回 DOM */ }
-
-    var trs = document.querySelectorAll('#tabGrid tr.jqgrow');
-    if (!trs.length) return null;
-    try {
-      var domGrid = window.jQuery('#tabGrid');
-      var domExpected = Number(domGrid.jqGrid('getGridParam', 'records')) || 0;
-      var domLastPage = Number(domGrid.jqGrid('getGridParam', 'lastpage')) || 1;
-      if ((domExpected && trs.length < domExpected) || domLastPage > 1) {
-        window.__zfjwIncomplete = { actual: trs.length, expected: domExpected };
-        return null;
-      }
-    } catch (e) { /* 无总数时仍允许 DOM 回退 */ }
-    var domRows = [];
-    for (var t = 0; t < trs.length; t++) {
-      var cells = trs[t].querySelectorAll('td[aria-describedby^="tabGrid_"]');
-      var drow = {};
-      for (var c = 0; c < cells.length; c++) {
-        var key = cells[c].getAttribute('aria-describedby').slice('tabGrid_'.length);
-        drow[key] = clean(cells[c].textContent);
-      }
-      if (drow.kch || drow.kcmc) domRows.push(drow);
-    }
-    if (!domRows.length) return null;
-    return { status: 'ok', path: 'dom', rows: domRows };
-  }
-
-  var tries = 0;
-  var reported = false;
-
-  // 查询所有学年、学期和课程标记，将成绩放在同一页。
-  function configureAndQuery() {
-    var jq = window.jQuery;
-    try {
-      var ids = ['xnm', 'xqm', 'kcbjdm_cx'];
-      for (var i = 0; i < ids.length; i++) {
-        var sel = document.getElementById(ids[i]);
-        if (sel) {
-          sel.value = '';
-          try { jq('#' + ids[i]).trigger('chosen:updated'); } catch (e) {}
-        }
-      }
-      if (jq && jq.fn && jq.fn.jqGrid) {
-        var q = jq('#tabGrid');
-        q.one('jqGridLoadComplete.zfjwCapture', function () {
-          if (window.__zfjwCaptureRunId === runId) {
-            window.__zfjwQueryLoaded = true;
-          }
-        });
-        q.jqGrid('setGridParam', { rowNum: 10000, page: 1 });
-      }
-      var btn = document.getElementById('search_go');
-      if (btn) btn.click();
-      else if (jq) jq('#tabGrid').trigger('reloadGrid');
-    } catch (e) { /* 配置失败不阻断监听 */ }
-  }
-
-  var timer = window.__zfjwCaptureTimer = setInterval(function () {
-    if (reported) { clearInterval(timer); return; }
-    tries++;
-
-    var grid = document.getElementById('tabGrid');
-    var hasRows = !!document.querySelector('#tabGrid tr.jqgrow');
-
-    if (!grid && !hasRows) {
-      if (tries > 50) {
-        clearInterval(timer);
-        report({ status: 'error', message: '等待成绩表格超时：请确认已登录并进入成绩查询页' });
-      }
-      return;
-    }
-
-    // 网格出现：先触发一次全范围查询，再从下一轮开始尝试提取。
-    if (tries === 1 || !window.__zfjwQueried) {
-      window.__zfjwQueried = true;
-      configureAndQuery();
-      return;
-    }
-
-    if (!window.__zfjwQueryLoaded) {
-      if (tries > 100) {
-        clearInterval(timer);
-        report({ status: 'error', message: '等待全量成绩加载超时，请重新采集' });
-      }
-      return;
-    }
-
-    var result = extract();
-    if (result) {
-      reported = true;
-      clearInterval(timer);
-      report(result);
-    } else if (tries > 100) {
-      clearInterval(timer);
-      var partial = window.__zfjwIncomplete;
-      report({
-        status: 'error',
-        message: partial
-          ? '成绩尚未完整加载：已加载 ' + partial.actual + ' / ' + partial.expected + ' 条，请重新采集'
-          : '成绩表格存在但无数据行，请先在页面完成查询'
+      grid.one('jqGridLoadComplete.zfjwCapture', (_, response) => {
+        sourceRows = completeRows($, grid, response);
+        if (!sourceRows) finish({status: 'error', message: '学校未返回完整成绩'});
       });
+      grid.jqGrid('setGridParam', {rowNum: 10000, page: 1});
+      if (search) search.click();
+      else grid.jqGrid('setGridParam', {postData: {xnm: '', xqm: '', kcbjdm_cx: ''}}).trigger('reloadGrid');
+      return;
+    }
+    if (!sourceRows) return;
+    if (sourceRows.every(row =>
+      row && (clean(row.kch) || clean(row.kcmc)) && row.sfxwkc != null && row.bfzcj != null)) {
+      const rows = sourceRows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, clean(value)])));
+      finish({status: 'ok', path: 'data', rows});
+      return;
+    }
+    const rows = Array.from(table.querySelectorAll('tr.jqgrow'), tr =>
+      Object.fromEntries(Array.from(tr.querySelectorAll('td[aria-describedby^="tabGrid_"]'), cell =>
+        [cell.getAttribute('aria-describedby').slice('tabGrid_'.length), clean(cell.textContent)])));
+    if (rows.length === sourceRows.length && rows.every(row => row.kch || row.kcmc)) {
+      finish({status: 'ok', path: 'dom', rows});
+    } else {
+      finish({status: 'error', message: '成绩记录缺少课程信息或总数不符'});
     }
   }, 300);
 })();

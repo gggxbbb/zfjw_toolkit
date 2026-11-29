@@ -10,6 +10,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
@@ -33,15 +34,13 @@ class ToolkitDatabaseTest {
             store.saveExams(ExamCapture(capture.term, capture.label, listOf(lastExam)))
             assertEquals(6, store.load().terms.single().weeks)
             assertEquals(4, store.load().terms.single().configuredWeeks)
-            assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { store.saveTermSettings(capture.term, monday, 4) }
-            }
+            store.saveTermSettings(capture.term, monday, 4)
+            assertEquals(6, store.load().terms.single().weeks)
 
             val update = capture.copy(sessions = listOf(session.copy(location = "实验楼")))
-            val review = checkNotNull(store.inspectSilentCapture(CaptureBatch(timetable = update), 1795934503L, emptyList()).pending)
+            store.applyOnlineCapture(CaptureBatch(timetable = update), Instant.now().epochSecond)
             val laterExam = lastExam.copy(time = "${monday.plusWeeks(7)} (09:00-11:00)")
             store.saveExams(ExamCapture(capture.term, capture.label, listOf(laterExam)))
-            store.savePendingSync(review, monday, 4)
             assertEquals(update.sessions, store.latestTimetable(capture.term)?.sessions)
             assertEquals(8, store.load().terms.single().weeks)
             assertEquals(4, store.load().terms.single().configuredWeeks)

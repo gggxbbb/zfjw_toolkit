@@ -1,0 +1,169 @@
+package icu.gxb.xzhmu_toolkit
+
+import androidx.activity.compose.setContent
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class HomeUpdatesTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun switchesToNextTermsMondayThenRanksVacationExamsAndFreshDepletion() = withElectricityPrefs { history ->
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        val store = ToolkitStore(database)
+        try {
+            val backup = runBlocking { store.exportBackup() }
+            try {
+                val monday = LocalDate.of(2026, 8, 31)
+                val sunday = monday.plusDays(6)
+                val holiday = monday.plusWeeks(3)
+                val now = mutableStateOf(sunday.atTime(8, 39))
+                val oldTerm = TimetableCapture("home-summer", "暑期学期", listOf(ClassSession("内科见习", 1, 7, 1, 1)))
+                val nextTerm = TimetableCapture("home-fall", "秋季学期", listOf(ClassSession("人体解剖学", 1, 1, 1, 2),
+                    ClassSession("神经病学", 1, 1, 6, 8), ClassSession("医学实验", 1, 1, 11, 12)))
+                val exam = Exam("E1", "假期补考", "$holiday (13:30-15:00)", "东校区", "", "", "", "")
+                var destination: Destination? = null
+                val data = runBlocking {
+                    store.saveTimetable(oldTerm, monday, 1, null)
+                    store.saveTimetable(nextTerm, monday.plusWeeks(1), 1, null)
+                    store.saveExams(ExamCapture(nextTerm.term, nextTerm.label, listOf(exam)))
+                    store.load()
+                }
+                compose.runOnUiThread {
+                    val model = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
+                    compose.activity.setContent {
+                        ToolkitTheme {
+                            CompositionLocalProvider(LocalSnackbar provides remember { SnackbarHostState() }) {
+                                HomeScreenContent(data, model, now.value) { destination = it }
+                            }
+                        }
+                    }
+                }
+                fun waitForText(text: String) = compose.waitUntil(5_000) {
+                    compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+                }
+                fun assertFirst(card: HomeCard) {
+                    val grid = compose.onNodeWithTag("首页内容")
+                    val first = compose.onNodeWithTag("首页卡片-${card.name}").assertIsDisplayed().getUnclippedBoundsInRoot()
+                    assertEquals(grid.getUnclippedBoundsInRoot().top.value + 12f, first.top.value, 1f)
+                }
+                waitForText("正在上课 · 剩余 1 分钟")
+                assertFirst(HomeCard.Classes)
+                compose.runOnUiThread { now.value = sunday.atTime(8, 40) }
+                waitForText("明日课程")
+                for (label in listOf("上午", "下午", "晚上")) {
+                    compose.onNodeWithTag("首页内容").performScrollToNode(hasText(label))
+                    compose.onNodeWithText(label).assertIsDisplayed()
+                }
+                compose.onNodeWithContentDescription("查看医学实验课次详情").performClick()
+                compose.onNodeWithContentDescription("关闭医学实验").assertIsDisplayed().performClick()
+                compose.onNodeWithTag("首页内容").performScrollToIndex(0)
+                compose.onNodeWithText("查看课表").performClick()
+                compose.runOnIdle {
+                    val model = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
+                    assertEquals(Destination.Timetable, destination)
+                    assertEquals(nextTerm.term, model.selectedTerm)
+                    assertEquals(1, model.selectedWeek)
+                }
+                compose.runOnUiThread { now.value = holiday.atTime(13, 30) }
+                waitForText("进行中")
+                assertFirst(HomeCard.Exam)
+                compose.onNodeWithTag("首页内容").performScrollToNode(hasText("本学期课程已结束"))
+                compose.onNodeWithText("本学期课程已结束").assertIsDisplayed()
+                compose.onNodeWithTag("首页内容").performScrollToIndex(0)
+                val meter = DormMeter("202302010410", "1000058", "西校区宿舍", "51101")
+                history.saveAccount(DormAccount(meter.school, meter.account))
+                history.setAutoRefreshPolicy(DormAutoRefreshPolicy.ManualOnly)
+                val collected = now.value
+                val time = collected.atZone(campusZone).toInstant().toEpochMilli()
+                val recorded = collected.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                history.record(meter, ElectricityReading(time, 0.0), details = DormPageDetails(meter.type, 0.0,
+                    null, recorded, "一般送电", emptyList(), emptyList()))
+                waitForText("电量已耗尽")
+                assertFirst(HomeCard.Electricity)
+                compose.runOnUiThread { now.value = holiday.plusDays(2).atStartOfDay() }
+                waitForText("本学期课程已结束")
+                assertFirst(HomeCard.Classes)
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun openingAnExamAndAGradeReadsOnlyTheirOwnChanges() {
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        val store = ToolkitStore(database)
+        try {
+            val backup = runBlocking { store.exportBackup() }
+            try {
+                val date = LocalDate.now(campusZone).plusDays(1)
+                val exam = Exam("A1", "临床技能考核", "$date (08:00-09:30)", "一教", "主校区", "期末", "", "")
+                val exams = ExamCapture("home-updates", "当前学期", listOf(exam))
+                val initialGrade = CourseRecord(kch = "A2", kcmc = "临床药理学", cj = "80", xf = "2", sfxwkc = "1")
+                val otherGrade = initialGrade.copy(kch = "A3", kcmc = "医学影像学", cj = "75")
+                val now = Instant.now().epochSecond
+                runBlocking {
+                    store.applyOnlineCapture(CaptureBatch(grades = listOf(initialGrade, otherGrade), exams = exams), now)
+                    store.applyOnlineCapture(CaptureBatch(grades = listOf(initialGrade.copy(cj = "90"), otherGrade.copy(cj = "85")),
+                        exams = exams.copy(exams = listOf(exam.copy(venue = "三教")))), now + 1)
+                }
+                compose.runOnUiThread { ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh() }
+                val examDetails = "查看${exam.name}考试详情"
+                compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(examDetails)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription(examDetails).assertIsDisplayed()
+                compose.onNodeWithText("考场 一教 → 三教").assertIsDisplayed()
+                compose.onNodeWithContentDescription(examDetails).performClick()
+                compose.onNodeWithContentDescription("关闭${exam.name}").assertIsDisplayed()
+                fun remaining() = runBlocking { store.load().unreadChanges.map { it.title } }
+                compose.waitUntil(5_000) { exam.name !in remaining() }
+                assertEquals(setOf(initialGrade.name, otherGrade.name), remaining().toSet())
+                compose.onNodeWithContentDescription("关闭${exam.name}").performClick()
+                compose.onNodeWithTag("首页内容").performScrollToNode(hasText(initialGrade.name))
+                compose.onAllNodes(hasText("本次同步总 GPA", substring = true), useUnmergedTree = true).assertCountEquals(1)
+                compose.onAllNodes(hasText("本次同步学位 GPA", substring = true), useUnmergedTree = true).assertCountEquals(1)
+                compose.onNodeWithText("成绩 80 → 90").assertIsDisplayed().performClick()
+                compose.onNodeWithContentDescription("关闭${initialGrade.name}").assertIsDisplayed()
+                compose.waitUntil(5_000) { remaining() == listOf(otherGrade.name) }
+                compose.onNodeWithContentDescription("关闭${initialGrade.name}").performClick()
+                compose.onNodeWithTag("首页内容").performScrollToNode(hasText("成绩 75 → 85"))
+                compose.onNodeWithText("成绩 75 → 85").performClick()
+                compose.waitUntil(5_000) { remaining().isEmpty() }
+                compose.onNodeWithContentDescription("关闭${otherGrade.name}").performClick()
+                compose.onNodeWithText("教务更新").assertDoesNotExist()
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+}

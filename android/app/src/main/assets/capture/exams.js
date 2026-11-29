@@ -1,7 +1,7 @@
 (function () {
   if (window.__toolkitExamTimer) clearInterval(window.__toolkitExamTimer);
   let attempts = 0;
-  let gridLoaded = false;
+  let expected = null;
   let requested = false;
   const send = payload => window.toolkitCapture.postMessage(JSON.stringify(payload));
   const columns = ['kch', 'kcmc', 'kssj', 'cdmc', 'cdxqmc', 'ksmc', 'ksbz', 'ksfs'];
@@ -16,14 +16,26 @@
       const grid = $('#tabGrid');
       if (!requested) {
         requested = true;
-        grid.one('jqGridLoadComplete.toolkitExams', () => { gridLoaded = true; });
+        grid.one('jqGridLoadComplete.toolkitExams', (_, response) => {
+          const type = grid.jqGrid('getGridParam', 'datatype');
+          const reader = grid.jqGrid('getGridParam', type === 'local' ? 'localReader' : 'jsonReader');
+          const read = field => $.jgrid.getAccessor(response, reader[field]);
+          const count = String(read('records')).trim();
+          const pages = String(read('total')).trim();
+          const items = read('root');
+          if (/^\d+$/.test(count) && Array.isArray(items) && items.length === Number(count) &&
+              (pages === '1' || (items.length === 0 && pages === '0'))) {
+            expected = items.length;
+          } else {
+            clearInterval(timer);
+            send({status: 'error', message: '学校未返回完整的考试安排'});
+          }
+        });
         grid.jqGrid('setGridParam', {rowNum: 1000, page: 1});
         query.click();
         return;
       }
-      if (gridLoaded) {
-        const expected = Number(grid.jqGrid('getGridParam', 'records'));
-        const lastPage = Number(grid.jqGrid('getGridParam', 'lastpage'));
+      if (expected !== null) {
         const rows = Array.from(table.querySelectorAll('tr.jqgrow')).map(row => {
           const data = {};
           for (const field of columns) {
@@ -33,8 +45,7 @@
           }
           return data;
         });
-        if (Number.isInteger(expected) && expected >= 0 && rows.length === expected &&
-            lastPage <= 1 && rows.every(row => row?.kcmc)) {
+        if (rows.length === expected && rows.every(row => row?.kcmc)) {
           clearInterval(timer);
           const label = year.selectedOptions[0].textContent.trim() + '学年第' +
             term.selectedOptions[0].textContent.trim() + '学期';

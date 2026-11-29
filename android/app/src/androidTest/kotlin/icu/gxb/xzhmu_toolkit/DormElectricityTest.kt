@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -39,7 +40,11 @@ class DormElectricityTest {
         history.setMinDays(3.0)
         val meter = DormMeter("202302010410", "1000058", "西校区_9号宿舍楼_4层_412房间", "51101")
         history.record(meter, ElectricityReading(now - 2 * day - 60_000L, 17.0))
-        history.record(meter, ElectricityReading(now - 60_000L, 9.0))
+        val reading = ElectricityReading(now - 60_000L, 9.0)
+        val collected = Instant.ofEpochMilli(reading.time).atZone(campusZone)
+        val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val details = DormPageDetails(meter.type, reading.balance, null, collected.format(formatter), "一般送电", emptyList(), emptyList())
+        history.record(meter, reading, details = details)
 
         // Wait for Home and verify alert card, RMB conversion, forecast and both alert pills
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("宿舍电量")).fetchSemanticsNodes().isNotEmpty() }
@@ -48,6 +53,17 @@ class DormElectricityTest {
         compose.onNodeWithText("≈ ¥4.93").assertIsDisplayed()
         compose.onNodeWithText("电量低于 10.0 度").assertIsDisplayed()
         compose.onNodeWithText("预计不足 3.0 天").assertIsDisplayed()
+
+        val empty = details.copy(balance = 0.0)
+        history.record(meter, ElectricityReading(now - 30_000L, 0.0), details = empty)
+        compose.onNodeWithTag("首页内容").performScrollToNode(hasText("电量已耗尽"))
+        compose.onNodeWithText("电量已耗尽").assertIsDisplayed()
+        compose.onNodeWithText("电表显示「一般送电」").assertIsDisplayed()
+        history.record(meter, ElectricityReading(now, 0.0), details = empty.copy(collectedAt = collected.minusDays(2).format(formatter)))
+        compose.onNodeWithTag("首页内容").performScrollToNode(hasText("最近读数"))
+        compose.onNodeWithText("最近读数").assertIsDisplayed()
+        compose.onNodeWithText("电量已耗尽").assertDoesNotExist()
+        compose.onNodeWithContentDescription("刷新宿舍电量").assertIsDisplayed()
 
         // Navigate to settings via card button and verify validation + threshold persistence
         compose.onNodeWithContentDescription("宿舍电量设置").performClick()
@@ -170,29 +186,30 @@ class DormElectricityTest {
         }
     }
 
-    private fun withElectricityPrefs(block: (ElectricityHistory) -> Unit) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val history = ElectricityHistory(context)
-        val backup = history.storage.all
-        try {
-            history.storage.edit().clear().commit()
-            block(history)
-        } finally {
-            restorePrefs(history, backup)
-        }
-    }
+}
 
-    private fun restorePrefs(history: ElectricityHistory, backup: Map<String, *>) {
-        val editor = history.storage.edit().clear()
-        for ((key, value) in backup) {
-            when (value) {
-                is String -> editor.putString(key, value)
-                is Long -> editor.putLong(key, value)
-                is Int -> editor.putInt(key, value)
-                is Boolean -> editor.putBoolean(key, value)
-                is Float -> editor.putFloat(key, value)
-            }
-        }
-        editor.commit()
+internal fun withElectricityPrefs(block: (ElectricityHistory) -> Unit) {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val history = ElectricityHistory(context)
+    val backup = history.storage.all
+    try {
+        history.storage.edit().clear().commit()
+        block(history)
+    } finally {
+        restorePrefs(history, backup)
     }
+}
+
+private fun restorePrefs(history: ElectricityHistory, backup: Map<String, *>) {
+    val editor = history.storage.edit().clear()
+    for ((key, value) in backup) {
+        when (value) {
+            is String -> editor.putString(key, value)
+            is Long -> editor.putLong(key, value)
+            is Int -> editor.putInt(key, value)
+            is Boolean -> editor.putBoolean(key, value)
+            is Float -> editor.putFloat(key, value)
+        }
+    }
+    editor.commit()
 }

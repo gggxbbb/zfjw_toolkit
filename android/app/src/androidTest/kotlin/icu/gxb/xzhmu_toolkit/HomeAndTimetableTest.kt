@@ -93,20 +93,14 @@ class HomeAndTimetableTest {
                 compose.runOnUiThread {
                     ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh()
                 }
-                waitFor("最近一场考试")
-                compose.onNodeWithText("最近一场考试").assertIsDisplayed()
-                waitFor("讲课")
+                waitFor(if (hasRemainingClasses) "讲课" else "明日课程")
                 val width = compose.activity.resources.configuration.screenWidthDp
                 val dateTitle = compose.onNodeWithText(homeDateTitle(now.toLocalDate())).getUnclippedBoundsInRoot()
                 val weekBadge = compose.onNodeWithText("第 2 周").getUnclippedBoundsInRoot()
                 assertEquals((dateTitle.top.value + dateTitle.bottom.value) / 2,
                     (weekBadge.top.value + weekBadge.bottom.value) / 2, 1f)
-                if (width < 840) {
-                    val classBadge = compose.onNodeWithText("讲课", useUnmergedTree = true).getUnclippedBoundsInRoot()
-                    val examBadge = compose.onNodeWithText("3 天", useUnmergedTree = true).getUnclippedBoundsInRoot()
-                    assertEquals(classBadge.right.value, examBadge.right.value, 1f)
-                }
                 captureReviewScreen("polish-home")
+                compose.onNodeWithTag("首页内容").performScrollToNode(hasContentDescription("查看解剖学课次详情"))
                 compose.onNodeWithContentDescription("查看解剖学课次详情").performClick()
                 compose.onNodeWithText("教务系统标记为调课").assertIsDisplayed()
                 captureReviewScreen("home-class-sheet")
@@ -118,9 +112,9 @@ class HomeAndTimetableTest {
                 handle.performTouchInput { cancel() }
                 handle.performTouchInput { swipeDown(startY = centerY, endY = centerY + 500f) }
                 compose.onNodeWithText("教务系统标记为调课").assertDoesNotExist()
-                compose.onNodeWithTag("首页内容").performScrollToNode(hasText("总 GPA"))
-                compose.onNodeWithText("总 GPA").performScrollTo().assertIsDisplayed()
-                captureReviewScreen("home-gpa")
+                compose.onNodeWithTag("首页内容").performScrollToNode(hasText("最近一场考试"))
+                compose.onNodeWithText("最近一场考试").assertIsDisplayed()
+                compose.onNodeWithText("总 GPA").assertDoesNotExist()
                 compose.onNodeWithContentDescription("课表").performClick()
                 waitFor("08:00")
                 val weekPager = compose.onNodeWithTag("周课表")

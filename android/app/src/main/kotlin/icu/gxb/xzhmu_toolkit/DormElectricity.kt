@@ -84,6 +84,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
+import kotlin.math.abs
 
 private const val wanxiaoEndpoint = "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/SWAEServlet"
 private const val defaultLowBalanceKwh = 10.0
@@ -244,6 +245,20 @@ internal data class ElectricityAlert(val lowBalance: Boolean, val lowTime: Boole
     val hasAlert get() = lowBalance || lowTime
 }
 
+internal data class DormUsageChange(val yesterday: Double, val median: Double) {
+    val increased get() = yesterday > median
+}
+
+internal data class DormHomeSignal(
+    val fresh: Boolean = false,
+    val depleted: Boolean = false,
+    val alert: ElectricityAlert = ElectricityAlert(false, false),
+    val usageChange: DormUsageChange? = null,
+    val todayUse: Double? = null,
+) {
+    val low get() = alert.hasAlert
+}
+
 internal data class DormElectricitySnapshot(
     val account: DormAccount?,
     val targetRoom: DormRoomTarget?,
@@ -276,6 +291,33 @@ internal data class DormElectricitySnapshot(
         "51102" -> "IC卡电"
         else -> ""
     }
+}
+
+internal fun DormElectricitySnapshot.homeSignal(now: LocalDateTime): DormHomeSignal {
+    val balance = latest?.balance ?: return DormHomeSignal()
+    val collected = parseCollectedDateTime(collectedAt) ?: return DormHomeSignal()
+    if (!configured || collected < now.minusHours(24) || collected > now) return DormHomeSignal()
+    val collectedToday = collected.toLocalDate() == now.toLocalDate()
+    return DormHomeSignal(
+        fresh = true,
+        depleted = balance <= 0.0,
+        alert = alert,
+        usageChange = if (collectedToday) yesterdayUsageChange(weeklyUsage, now.toLocalDate()) else null,
+        todayUse = todayUse.takeIf { collectedToday },
+    )
+}
+
+private fun yesterdayUsageChange(weeklyUsage: List<DormDailyUsage>, today: LocalDate): DormUsageChange? {
+    fun usageOn(date: LocalDate) = weeklyUsage.firstOrNull { isReferenceDay(it, date) }?.use
+    val yesterday = today.minusDays(1)
+    val used = usageOn(yesterday) ?: return null
+    val previous = (1L..5L).mapNotNull { usageOn(yesterday.minusDays(it)) }.sorted()
+    if (previous.size < 3) return null
+    val middleSum = previous[(previous.size - 1) / 2].toBigDecimal() + previous[previous.size / 2].toBigDecimal()
+    val median = middleSum.divide(2.toBigDecimal())
+    val difference = (used.toBigDecimal() - median).abs()
+    if (median.signum() == 0 || difference < 2.toBigDecimal() || difference + difference < median) return null
+    return DormUsageChange(used, median.toDouble())
 }
 
 /**
@@ -709,15 +751,7 @@ internal fun parseCollectedDate(collectedAt: String): LocalDate? =
 
 internal fun serverDailyUsage(weeklyUsage: List<DormDailyUsage>, referenceDate: LocalDate? = null): Double? {
     if (weeklyUsage.isEmpty()) return null
-    val refMmDd = referenceDate?.let { String.format(Locale.ROOT, "%02d-%02d", it.monthValue, it.dayOfMonth) }
-    val completed = weeklyUsage.filterNot { entry ->
-        when {
-            referenceDate == null -> false
-            entry.epochMillis > 0L -> Instant.ofEpochMilli(entry.epochMillis).atZone(campusZone).toLocalDate() == referenceDate
-            refMmDd != null -> entry.date == refMmDd || entry.date.endsWith("-$refMmDd")
-            else -> false
-        }
-    }.dropWhile { it.use <= 0.0 }
+    val completed = weeklyUsage.filterNot { isReferenceDay(it, referenceDate) }.dropWhile { it.use <= 0.0 }
     if (completed.isEmpty()) return null
     val avg = completed.sumOf { it.use } / completed.size
     return avg.takeIf { it.isFinite() && it > 0.0 }
@@ -811,11 +845,10 @@ private fun formatDormCardTime(snapshot: DormElectricitySnapshot, date: DateTime
     val collected = parseCollectedDateTime(snapshot.collectedAt)
     if (collected != null) return "采集于 ${collected.format(collectedShortFormatter)}"
     val latest = snapshot.latest
-    return if (latest != null) "更新于 ${date.format(Instant.ofEpochMilli(latest.time))}" else ""
+    return if (latest != null) "查询于 ${date.format(Instant.ofEpochMilli(latest.time))}" else ""
 }
 
-private fun buildDormSummaryLine(snapshot: DormElectricitySnapshot): String {
-    val today = snapshot.todayUse
+private fun buildDormSummaryLine(snapshot: DormElectricitySnapshot, today: Double?): String {
     val daily = snapshot.dailyUsage
     val days = snapshot.remainingDays
     return when {
@@ -835,16 +868,21 @@ private fun buildDormSummaryLine(snapshot: DormElectricitySnapshot): String {
 
 @Composable
 internal fun DormElectricityCard(
+    snapshot: DormElectricitySnapshot,
+    signal: DormHomeSignal,
     refreshing: Boolean,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val (_, snapshot) = rememberElectricitySnapshot()
     if (!snapshot.configured) return
     val date = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA).withZone(campusZone) }
     val latest = snapshot.latest
-    val alert = snapshot.alert
-    val accent = if (alert.hasAlert) Meaning.Warning.colors().accent else MaterialTheme.colorScheme.primary
+    val alert = if (signal.depleted) ElectricityAlert(false, false) else signal.alert
+    val accent = when {
+        signal.depleted -> Meaning.Danger.colors().accent
+        signal.low || signal.usageChange?.increased == true -> Meaning.Warning.colors().accent
+        else -> MaterialTheme.colorScheme.primary
+    }
     ToolkitCard(
         onClick = onOpenSettings,
         modifier = Modifier.testTag("宿舍电量卡片").semantics { contentDescription = "宿舍电量设置" },
@@ -855,10 +893,13 @@ internal fun DormElectricityCard(
             accent = accent,
             loading = refreshing,
             badge = {
-                val days = snapshot.remainingDays
+                val days = if (signal.fresh) snapshot.remainingDays else null
                 when {
+                    !signal.fresh && latest != null -> StatusPill("最近读数", Meaning.Neutral)
+                    signal.depleted -> StatusPill("电量已耗尽", Meaning.Danger)
                     alert.lowBalance -> StatusPill("余量告急", Meaning.Danger)
                     alert.lowTime -> StatusPill("即将耗尽", Meaning.Warning)
+                    signal.usageChange?.increased == true -> StatusPill("用电增加", Meaning.Warning)
                     days != null -> StatusPill(String.format(Locale.CHINA, "约 %.0f 天", days), Meaning.Info)
                     snapshot.meterLabel.isNotBlank() -> StatusPill(snapshot.meterLabel, Meaning.Neutral)
                 }
@@ -882,7 +923,20 @@ internal fun DormElectricityCard(
                     Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(20.dp))
                 }
             }
-            IconLine(Icons.Rounded.ElectricBolt, buildDormSummaryLine(snapshot))
+            if (signal.fresh) {
+                val change = signal.usageChange
+                when {
+                    signal.depleted -> if (snapshot.meterStatus.isNotBlank()) {
+                        IconLine(Icons.Rounded.ElectricBolt, "电表显示「${snapshot.meterStatus}」")
+                    }
+                    change != null -> {
+                        val direction = if (change.increased) "多" else "少"
+                        val difference = display(abs(change.yesterday - change.median))
+                        IconLine(Icons.Rounded.ElectricBolt, "昨日用电 ${display(change.yesterday)} 度，比此前几日的中位数${direction} ${difference} 度")
+                    }
+                    else -> IconLine(Icons.Rounded.ElectricBolt, buildDormSummaryLine(snapshot, signal.todayUse))
+                }
+            }
             val roomLabel = snapshot.currentRoom.ifBlank { snapshot.targetRoom?.fullName.orEmpty() }
             val timeLabel = formatDormCardTime(snapshot, date)
             if (roomLabel.isNotBlank() || timeLabel.isNotBlank()) {
@@ -891,11 +945,12 @@ internal fun DormElectricityCard(
                     if (timeLabel.isNotBlank()) IconLine(Icons.Rounded.AccessTime, timeLabel)
                 }
             }
-            if (alert.hasAlert || snapshot.lastReboundAt == latest.time) {
+            val bindingRestored = signal.fresh && snapshot.lastReboundAt == latest.time
+            if (alert.hasAlert || bindingRestored) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (alert.lowBalance) StatusPill("电量低于 ${display(snapshot.thresholdKwh, 1)} 度", Meaning.Danger, Icons.Rounded.WarningAmber)
                     if (alert.lowTime) StatusPill("预计不足 ${display(snapshot.thresholdDays, 1)} 天", Meaning.Warning, Icons.Rounded.NotificationsActive)
-                    if (snapshot.lastReboundAt == latest.time) StatusPill("已自动恢复目标宿舍绑定", Meaning.Info)
+                    if (bindingRestored) StatusPill("已自动恢复目标宿舍绑定", Meaning.Info)
                 }
             }
         } else {
@@ -1200,7 +1255,7 @@ private fun isReferenceDay(entry: DormDailyUsage, referenceDate: LocalDate?): Bo
         return Instant.ofEpochMilli(entry.epochMillis).atZone(campusZone).toLocalDate() == referenceDate
     }
     val mmDd = String.format(Locale.ROOT, "%02d-%02d", referenceDate.monthValue, referenceDate.dayOfMonth)
-    return entry.date == mmDd || entry.date.endsWith("-$mmDd")
+    return entry.date == mmDd || entry.date == referenceDate.toString()
 }
 
 private fun formatShortChartDate(raw: String): String {

@@ -14,7 +14,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +66,8 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 
 internal const val portalUrl = "https://ehall.xzhmu.edu.cn/"
@@ -102,13 +102,6 @@ internal data class CaptureBatch(
     }
 }
 
-internal data class TimetableReview(
-    val capture: TimetableCapture,
-    val term: TimetableTerm?,
-    val previous: TimetableVersion?,
-    val changes: List<SessionChange>,
-)
-
 private enum class BrowserStage { Idle, Fetching, Probing, Portal, Review, Failed }
 internal enum class CapturePurpose { Foreground, DataSync, SessionKeepAlive }
 internal enum class SyncStep(val text: String, val meaning: Meaning) {
@@ -129,6 +122,8 @@ internal class CampusCapture(
     private val requestedTimetable: String?,
     private val purpose: CapturePurpose = CapturePurpose.Foreground,
     private val requestedPlanId: String? = null,
+    private val onOnlineResult: ((CaptureBatch, List<String>) -> Unit)? = null,
+    private val onFailure: ((List<String>) -> Unit)? = null,
 ) {
     private val headless get() = purpose != CapturePurpose.Foreground
     private var position = 0
@@ -242,6 +237,9 @@ internal class CampusCapture(
     }
 
     fun close() {
+        if (stage != BrowserStage.Idle && result == null && batch.gradeSource != "file" && !batch.isEmpty) {
+            onOnlineResult?.invoke(batch, issues.toList())
+        }
         stage = BrowserStage.Idle
         frame?.removeAllViews()
         for (web in webViews) {
@@ -318,9 +316,11 @@ internal class CampusCapture(
     }
 
     private fun fail(reason: String) {
-        queue.drop(position).forEach { steps[it] = SyncStep.Skipped }
+        queue.drop(position).forEach {
+            steps[it] = SyncStep.Skipped
+            issues.add("${it.label}：$reason")
+        }
         if (!batch.isEmpty) {
-            queue.drop(position).forEach { issues.add("${it.label}：$reason") }
             finish()
             return
         }
@@ -328,6 +328,7 @@ internal class CampusCapture(
         inProgress = false
         interactive = false
         failure = reason
+        onFailure?.invoke(issues.toList().ifEmpty { listOf(reason) })
     }
 
     private fun stopAtAuthentication(uri: Uri): Boolean {
@@ -343,6 +344,10 @@ internal class CampusCapture(
         queue.drop(position).forEach { steps[it] = SyncStep.Skipped }
         inProgress = false
         needsAuth = true
+        if (!batch.isEmpty) {
+            queue.drop(position).forEach { issues.add("${it.label}：需要重新登录数字徐医") }
+            publishResult()
+        }
         sessionVerified = false
         active?.stopLoading()
     }
@@ -351,7 +356,16 @@ internal class CampusCapture(
         stage = BrowserStage.Review
         inProgress = false
         interactive = false
-        if (batch.isEmpty) fail(issues.firstOrNull() ?: "学校暂未返回可用数据") else result = batch
+        if (batch.isEmpty) {
+            fail(issues.firstOrNull() ?: "学校暂未返回可用数据")
+            return
+        }
+        publishResult()
+    }
+
+    private fun publishResult() {
+        result = batch
+        if (batch.gradeSource != "file") onOnlineResult?.invoke(batch, issues.toList())
     }
 
     private fun install(web: WebView) {
@@ -569,18 +583,21 @@ internal class CampusCapture(
                 if (view != active || stage != BrowserStage.Fetching || current != CaptureKind.Grades) return@evaluateJavascript
                 try {
                     val html = JSONTokener(encoded).nextValue() as String
-                    gradeResult(parseGradeHtml(html))
+                    val records = parseGradeHtml(html)
+                    require(records.size == rows.size) { "成绩总数与学校返回的记录不符" }
+                    gradeResult(records)
                 } catch (_: Exception) {
                     skip("学校返回的成绩无法读取")
                 }
             }
         } else {
-            gradeResult(rows.map { CourseRecord.fromJson(it, captured = true) }.filter { it.key.isNotEmpty() })
+            gradeResult(rows.map { CourseRecord.fromJson(it, captured = true) })
         }
     }
 
     private fun gradeResult(records: List<CourseRecord>) {
         require(records.isNotEmpty()) { "未读取到成绩" }
+        require(records.all { it.key.isNotEmpty() }) { "成绩记录缺少课程代码和名称" }
         batch = batch.copy(grades = records)
         complete(CaptureKind.Grades)
     }
@@ -599,23 +616,19 @@ internal class CampusCapture(
 @Composable
 internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> Unit, startWithPortal: Boolean = false) {
     val context = LocalContext.current
-    val data = model.data ?: return
+    var saving by remember(kind) { mutableStateOf<Deferred<Unit>?>(null) }
+    var saveError by remember(kind) { mutableStateOf<String?>(null) }
     val controller = remember(kind) {
         val queue = kind?.let(::listOf) ?: CaptureKind.entries
         val selected = if (kind == CaptureKind.Timetable) model.selectedTerm else null
-        CampusCapture(context, queue, selected)
+        CampusCapture(context, queue, selected, onOnlineResult = { batch, issues ->
+            saving = model.startOnlineSave(batch, issues)
+        }, onFailure = model::recordCaptureFailure)
     }
-    var timetable by remember { mutableStateOf<TimetableReview?>(null) }
-    var timetableError by remember { mutableStateOf<String?>(null) }
-    var date by remember { mutableStateOf<LocalDate?>(null) }
-    var weeks by remember { mutableStateOf(1) }
-    var configure by remember { mutableStateOf(false) }
-    var showChanges by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
     val result = controller.result
     val failure = controller.failure
     val busy = LocalBusy.current
-    BackHandler(showChanges && !busy) { showChanges = false }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.run({
             val html = context.contentResolver.readDocument(uri, 64 * 1024 * 1024)
@@ -639,30 +652,28 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
             controller.timedOut()
         }
     }
-    LaunchedEffect(result) {
-        timetable = null
-        timetableError = null
-        val captured = result?.timetable ?: return@LaunchedEffect
+    LaunchedEffect(saving) {
+        val operation = saving ?: return@LaunchedEffect
+        saveError = null
         try {
-            val current = model.store.latestTimetable(captured.term)
-            val term = data.terms.firstOrNull { it.id == captured.term }
-            timetable = TimetableReview(captured, term, current, diffTimetable(current?.sessions.orEmpty(), captured.sessions))
-            date = term?.monday
-            weeks = maxOf(term?.configuredWeeks ?: 1, captured.sessions.lastWeek())
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            operation.await()
+        } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            timetableError = "无法核对本机课表，请重新同步"
+        } catch (error: Exception) {
+            saveError = error.localizedMessage ?: "无法保存同步结果"
+            return@LaunchedEffect
         }
+        result?.timetable?.takeIf { captured -> model.data?.terms?.any { it.id == captured.term } == true }?.let {
+            model.selectedTerm = it.term
+            model.selectedWeek = null
+        }
+        model.message(if (controller.issues.isEmpty()) "同步数据已保存" else "已保存可用数据，请在同步状态中查看失败项目")
+        back()
     }
 
     if (!ready) return
-    val title = when {
-        showChanges -> "课表差异"
-        kind != null -> "同步${kind.label}"
-        else -> "同步教务数据"
-    }
-    ToolkitScreen(title, if (showChanges) ({ showChanges = false }) else back, actions = {
+    val title = kind?.let { "同步${it.label}" } ?: "同步教务数据"
+    ToolkitScreen(title, back, actions = {
         if (importGrades != null && result == null && failure == null && !controller.interactive) {
             TextButton(onClick = importGrades, enabled = !busy) { Text("导入 HTML") }
         }
@@ -689,26 +700,23 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                 if (!controller.interactive || result != null || failure != null) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         when {
-                            result != null -> {
-                                val review = timetable
-                                CaptureReviewContent(result, review, controller.issues + listOfNotNull(timetableError),
-                                    date, showChanges, { showChanges = true }, { configure = true },
-                                    controller::start, controller::signIn) {
-                                    if (review != null && date == null) {
-                                        configure = true
-                                    } else {
-                                        model.update({ saveCapture(result, review, date, weeks) }) {
-                                            if (review != null) {
-                                                model.selectedTerm = review.capture.term
-                                                model.selectedWeek = null
-                                            }
-                                            model.recordManualCapture(result, controller.sessionVerified && result.gradeSource != "file", controller.issues.toList())
-                                            model.message("同步数据已保存")
-                                            back()
-                                        }
+                            result?.gradeSource == "file" -> {
+                                GradeImportReview(checkNotNull(result.grades)) {
+                                    model.update({ saveGrades("file", checkNotNull(result.grades)) }) {
+                                        model.message("成绩已导入")
+                                        back()
                                     }
                                 }
                             }
+                            saveError != null && result != null -> Content(PaddingValues()) {
+                                item { ToolkitCard {
+                                    Text(checkNotNull(saveError))
+                                    Button(onClick = { saving = model.startOnlineSave(result, controller.issues.toList()) }) {
+                                        Text("重试保存")
+                                    }
+                                } }
+                            }
+                            result != null -> SyncProgress("正在保存同步结果", kind?.let(::listOf) ?: CaptureKind.entries, controller::progress)
                             failure != null -> CaptureError(failure, controller::start, controller::signIn, importGrades)
                             else -> SyncProgress(controller.status, kind?.let(::listOf) ?: CaptureKind.entries, controller::progress)
                         }
@@ -717,116 +725,19 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
             }
         }
     }
-    val review = timetable
-    if (configure && review != null && result != null) {
-        val exams = result.examsForTerm(review.capture.term, data.exams)
-        TermSettingsDialog(date, weeks, review.capture.sessions.lastWeek(), exams, { configure = false }) { monday, count ->
-            date = monday
-            weeks = count
-            configure = false
-        }
-    }
 }
 
 @Composable
-internal fun PendingCaptureReviewScreen(model: ToolkitModel, open: (Destination) -> Unit, back: () -> Unit) {
-    val pending = remember { model.pendingSync }
-    if (pending == null) {
-        ToolkitScreen("核对同步结果", back) { padding -> Content(padding) { item { Text("暂无待核对的更新") } } }
-        return
-    }
-    val review = pending.timetableReview
-    var monday by remember { mutableStateOf(review?.term?.monday) }
-    var weeks by remember { mutableStateOf(maxOf(review?.term?.configuredWeeks ?: 1, review?.capture?.sessions.orEmpty().lastWeek())) }
-    var configure by remember { mutableStateOf(false) }
-    var showChanges by remember { mutableStateOf(false) }
-    val leave: () -> Unit = if (showChanges) ({ showChanges = false }) else back
-    BackHandler(showChanges && !LocalBusy.current, onBack = leave)
-    ToolkitScreen(if (showChanges) "课表差异" else "核对同步结果", leave) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            CaptureReviewContent(pending.batch, review, pending.issues, monday, showChanges,
-                { showChanges = true }, { configure = true }, { open(Destination.Sync) }, { open(Destination.SyncLogin) }) {
-                if (review != null && monday == null) configure = true
-                else model.update({ savePendingSync(pending, monday, weeks) }) {
-                    if (review != null) {
-                        model.selectedTerm = review.capture.term
-                        model.selectedWeek = null
-                    }
-                    model.finishPendingSync(pending)
-                    model.message("同步更新已保存")
-                    back()
-                }
-            }
-        }
-    }
-    if (configure && review != null) {
-        val exams = pending.batch.examsForTerm(review.capture.term, model.data?.exams.orEmpty())
-        TermSettingsDialog(monday, weeks, review.capture.sessions.lastWeek(), exams, { configure = false }) { date, count ->
-            monday = date
-            weeks = count
-            configure = false
-        }
-    }
-}
-
-private fun CaptureBatch.examsForTerm(term: String, saved: List<ExamSchedule>): List<Exam> =
-    exams?.takeIf { it.term == term }?.exams ?: saved.firstOrNull { it.id == term }?.exams.orEmpty()
-
-@Composable
-private fun CaptureReviewContent(
-    batch: CaptureBatch,
-    review: TimetableReview?,
-    issues: List<String>,
-    monday: LocalDate?,
-    showChanges: Boolean,
-    openChanges: () -> Unit,
-    configure: () -> Unit,
-    retry: () -> Unit,
-    signIn: () -> Unit,
-    save: () -> Unit,
-) {
+private fun GradeImportReview(records: List<CourseRecord>, save: () -> Unit) {
     Content(PaddingValues()) {
-        if (showChanges && review != null) {
-            item { Heading(review.capture.label) }
-            changeItems(review.changes)
-        } else {
-            item { Heading("核对同步结果") }
-            batch.grades?.let { records -> item {
-                CaptureResultCard(CaptureKind.Grades, "${records.size} 条成绩记录 · ${records.map(CourseRecord::key).distinct().size} 门课程")
-            } }
-            batch.plan?.let { plan -> item { CaptureResultCard(CaptureKind.Plan, "${plan.courses.size} 门课程") } }
-            batch.exams?.let { capture -> item { CaptureResultCard(CaptureKind.Exams, "${capture.exams.size} 场考试") } }
-            review?.let { current -> item {
-                ToolkitCard {
-                    IconLine(CaptureKind.Timetable.icon, "课表 · ${current.capture.sessions.size} 次课")
-                    ChangeTotals(current.changes)
-                    if (current.changes.isNotEmpty()) TextButton(onClick = openChanges) { Text("查看课表差异") }
-                    if (current.term == null) FilledTonalButton(onClick = configure) {
-                        Text(monday?.let { "学期起始日期 $it" } ?: "设置学期起始日期")
-                    }
-                }
-            } }
-            if (issues.isNotEmpty()) item {
-                ToolkitCard {
-                    StatusPill("部分数据同步失败", Meaning.Warning, Icons.Rounded.ErrorOutline)
-                    issues.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    CaptureRecoveryActions(retry, signIn, null)
-                }
-            }
-            item {
-                Button(onClick = save, enabled = !LocalBusy.current && (batch.timetable == null || review != null)) {
-                    Text("保存同步结果")
-                }
+        item { Heading("核对导入成绩") }
+        item {
+            ToolkitCard {
+                IconLine(CaptureKind.Grades.icon, "成绩")
+                Text("${records.size} 条成绩记录 · ${records.map(CourseRecord::key).distinct().size} 门课程")
+                Button(onClick = save, enabled = !LocalBusy.current) { Text("保存导入成绩") }
             }
         }
-    }
-}
-
-@Composable
-private fun CaptureResultCard(kind: CaptureKind, description: String) {
-    ToolkitCard {
-        IconLine(kind.icon, kind.label)
-        Text(description, style = MaterialTheme.typography.labelLarge)
     }
 }
 

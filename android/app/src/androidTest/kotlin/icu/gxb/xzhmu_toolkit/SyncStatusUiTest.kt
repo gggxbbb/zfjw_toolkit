@@ -24,7 +24,6 @@ import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -90,59 +89,52 @@ class SyncStatusUiTest {
         compose.onNodeWithContentDescription("关闭教务数据同步").performClick()
 
         val savedAt = runBlocking {
-            store.saveCapture(CaptureBatch(plan = plan), null, null, 1)
-            checkNotNull(store.load().rawPlan?.savedAt)
+            store.applyOnlineCapture(CaptureBatch(plan = plan), Instant.now().epochSecond)
+            checkNotNull(store.load().lastModuleChecks[CaptureKind.Plan]?.checkedAt)
         }
         compose.runOnIdle { compose.activity.viewModelStore.clear() }
         compose.activityRule.scenario.recreate()
         val reopened = compose.runOnIdle { ViewModelProvider(compose.activity)[ToolkitModel::class.java] }
         assertNotSame(model, reopened)
-        compose.waitUntil(5000) { compose.runOnIdle { reopened.data?.rawPlan?.savedAt == savedAt } }
+        compose.waitUntil(5000) { compose.runOnIdle { reopened.data?.lastModuleChecks?.get(CaptureKind.Plan)?.checkedAt == savedAt } }
         compose.onNodeWithContentDescription("查看教务数据同步").performClick()
         val savedTime = Instant.ofEpochSecond(savedAt).atZone(campusZone)
         val timeLabel = if (savedTime.toLocalDate() == LocalDate.now(campusZone)) {
             "今天 ${savedTime.format(DateTimeFormatter.ofPattern("HH:mm"))} · "
         } else instantLabel(savedAt)
-        compose.onNode(planRow and hasText("已同步") and hasText(timeLabel, substring = true)).assertIsDisplayed()
+        val summary = checkNotNull(reopened.data?.lastModuleChecks?.get(CaptureKind.Plan)).summary
+        compose.onNode(planRow and hasText(summary) and hasText(timeLabel, substring = true)).assertIsDisplayed()
         captureReviewScreen("sync-plan-reopened")
     }
 
     @Test
-    fun keepsPendingUpdateReachableAndSavesOnlyAfterConfirmation() = withStore { store, model ->
+    fun showsAutomaticallySavedModulesAndAllowsRetryAfterPartialSync() = withStore { store, model ->
         val today = LocalDate.now(campusZone)
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val a = ClassSession("医学导论", 1, 1, 1, 2, location = "教学楼")
-        val b = ClassSession("组织学", 1, 2, 1, 2)
-        val timetable = TimetableCapture("2026/3", "第一学期", listOf(a, b))
+        val course = ClassSession("医学导论", 1, 1, 1, 2, location = "教学楼")
+        val timetable = TimetableCapture("2026/3", "第一学期", listOf(course))
         runBlocking { store.saveTimetable(timetable, monday, 16, null) }
         val grade = CourseRecord(kch = "MED01", kcmc = "医学导论", xf = "3", cj = "85")
-        val changed = timetable.copy(sessions = listOf(a.copy(location = "实验楼"), ClassSession("生理学", 1, 3, 1, 2)))
+        val changed = timetable.copy(sessions = listOf(course.copy(location = "实验楼")))
+        val batch = CaptureBatch(grades = listOf(grade), timetable = changed)
+        val issue = "考表：需要重新登录数字徐医"
         runBlocking(Dispatchers.Main) {
-            model.checkCapturedUpdates(CaptureBatch(grades = listOf(grade), timetable = changed), Instant.now().epochSecond, emptyList())
+            val backgroundSave = model.startOnlineSave(batch, listOf(issue))
+            model.enterForegroundCapture()
+            try {
+                backgroundSave.await()
+                model.startOnlineSave(batch, listOf(issue)).await()
+            } finally {
+                model.leaveForegroundCapture()
+            }
         }
-        val indicator = "有 2 项教务更新待核对，查看同步详情"
-        waitFor("检测到教务数据更新")
-        compose.onNodeWithText("新增 1").assertIsDisplayed()
-        compose.onNodeWithText("取消 1").assertIsDisplayed()
-        compose.onNodeWithText("调整 1").assertIsDisplayed()
-        compose.onNodeWithContentDescription(indicator).assertIsDisplayed()
-        assertEquals(1, runBlocking { store.timetableHistory(timetable.term).size })
-        assertEquals(0, runBlocking { store.load().gradeHistory.size })
-        assertFalse(compose.runOnIdle { model.busy })
-        captureReviewScreen("sync-pending-home")
-        compose.onNodeWithText("稍后").performClick()
-        compose.onNodeWithText("检测到教务数据更新").assertDoesNotExist()
-        compose.onNodeWithContentDescription("课表").performClick()
-        compose.onNodeWithContentDescription(indicator).assertIsDisplayed()
-        captureReviewScreen("sync-compact")
-        compose.onNodeWithContentDescription(indicator).performClick()
-        compose.onNodeWithText("核对并保存更新").assertIsDisplayed()
-        captureReviewScreen("sync-pending-sheet")
-        compose.onNodeWithText("核对并保存更新").performClick()
-        compose.onNodeWithText("保存同步结果").performClick()
-        compose.waitUntil(5000) { compose.runOnIdle { model.pendingSync == null } }
+        val saved = runBlocking { store.load() }
         assertEquals(2, runBlocking { store.timetableHistory(timetable.term).size })
-        assertEquals(listOf(grade), runBlocking { store.load().rawGrades })
+        assertEquals(listOf(grade), saved.rawGrades)
+        assertEquals(1, saved.unreadChanges.count { it.kind == CaptureKind.Timetable && it.term == timetable.term })
+        compose.onNodeWithContentDescription("同步异常，查看同步详情").performClick()
+        compose.onNodeWithText("重试同步").assertIsDisplayed()
+        compose.onNodeWithText(issue).performScrollTo().assertIsDisplayed()
     }
 
     private fun withStore(test: (ToolkitStore, ToolkitModel) -> Unit) {

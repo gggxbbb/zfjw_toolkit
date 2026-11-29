@@ -301,7 +301,7 @@ internal fun TimetableScreen(
         }
     }
     if (editTerm && term != null) {
-        TermSettingsDialog(term.monday, term.weeks, current?.sessions.orEmpty().lastWeek(), exams, { editTerm = false }) { monday, weeks ->
+        TermSettingsDialog(term.monday, term.configuredWeeks, current?.sessions.orEmpty().lastWeek(), { editTerm = false }) { monday, weeks ->
             model.update({ saveTermSettings(term.id, monday, weeks) }) { editTerm = false }
         }
     }
@@ -681,9 +681,11 @@ private fun SessionChoice(session: ClassSession, open: () -> Unit) {
 }
 
 @Composable
-internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(), colorIndex: Int = 0, close: () -> Unit) {
+internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(), colorIndex: Int = 0,
+    changeDetails: @Composable () -> Unit = {}, close: () -> Unit) {
     val palette = TimetablePalette.colors(colorIndex)
     ToolkitBottomSheet(session.name, close) {
+        changeDetails()
         Surface(shape = MaterialTheme.shapes.small, color = palette.container, contentColor = palette.content) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 session.teachingType?.let { StatusPill(it.label, Meaning.Info) }
@@ -700,12 +702,13 @@ internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(
 }
 
 @Composable
-private fun ExamDetails(exam: Exam, close: () -> Unit, fullSchedule: () -> Unit) {
+internal fun ExamDetails(exam: Exam, close: () -> Unit, changeDetails: @Composable () -> Unit = {}, fullSchedule: () -> Unit) {
     ToolkitBottomSheet(exam.name, close, footer = {
         Button(onClick = fullSchedule, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查看完整考表" }) {
             Text("查看完整考表")
         }
     }) {
+        changeDetails()
         StatusPill("考试", Meaning.Warning)
         IconLine(Icons.Rounded.AccessTime, exam.time)
         IconLine(Icons.Rounded.LocationOn, exam.location.ifBlank { "考场待定" })
@@ -766,10 +769,9 @@ private fun dateFromPicker(millis: Long) = Instant.ofEpochMilli(millis).atOffset
 
 @Composable
 internal fun TermSettingsDialog(
-    initial: LocalDate?, count: Int, lastClassWeek: Int, exams: List<Exam>, close: () -> Unit, save: (LocalDate, Int) -> Unit,
+    initial: LocalDate?, count: Int, lastClassWeek: Int, close: () -> Unit, save: (LocalDate, Int) -> Unit,
 ) {
-    fun minimumWeeks(monday: LocalDate?) = maxOf(lastClassWeek, monday?.let { lastExamWeek(it, exams) } ?: 1)
-    var value by rememberSaveable { mutableStateOf(maxOf(count, minimumWeeks(initial)).toString()) }
+    var value by rememberSaveable { mutableStateOf(maxOf(count, lastClassWeek).toString()) }
     var date by rememberSaveable { mutableStateOf(initial?.toString()) }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -790,8 +792,6 @@ internal fun TermSettingsDialog(
                 Button(enabled = state.selectedDateMillis != null, onClick = {
                     val selectedMonday = state.selectedDateMillis?.let(::dateFromPicker)
                     date = selectedMonday?.toString()
-                    val minimum = minimumWeeks(selectedMonday)
-                    if ((value.toIntOrNull() ?: 0) < minimum) value = minimum.toString()
                     error = null
                     calendar = false
                 }) { Text("选择日期") }
@@ -805,9 +805,8 @@ internal fun TermSettingsDialog(
             Button(onClick = {
                 val monday = date?.let(LocalDate::parse)
                 val weeks = value.toIntOrNull()
-                val minimum = minimumWeeks(monday)
                 if (monday == null) error = "请选择第一周的周一"
-                else if (weeks == null || weeks !in minimum..60) error = "总周数须为 $minimum–60"
+                else if (weeks == null || weeks !in lastClassWeek..60) error = "总周数须为 $lastClassWeek–60"
                 else save(monday, weeks)
             }, enabled = !LocalBusy.current) { Text("确认") }
         }

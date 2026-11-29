@@ -1,6 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -122,6 +123,31 @@ internal interface ToolkitDao {
     @Upsert suspend fun putTerms(terms: List<StoredTerm>)
     @Upsert suspend fun putSetting(setting: Setting)
     @Upsert suspend fun putExams(schedules: List<ExamSchedule>)
+    @Insert suspend fun insertChanges(changes: List<StoredChange>)
+    @Upsert suspend fun putPending(pending: List<PendingTimetable>)
+    @Upsert suspend fun putChecks(checks: List<SyncCheck>)
+
+    @Query("SELECT * FROM academic_changes ORDER BY capturedAt DESC, id")
+    suspend fun changes(): List<StoredChange>
+
+    @Query("SELECT * FROM academic_changes WHERE isRead = 0 ORDER BY capturedAt DESC, id")
+    suspend fun unreadChanges(): List<StoredChange>
+
+    @Query("UPDATE academic_changes SET isRead = 1 WHERE id IN (:ids)")
+    suspend fun markRead(ids: List<String>)
+
+    @Query("SELECT * FROM pending_timetables ORDER BY capturedAt DESC, term DESC")
+    suspend fun pending(): List<PendingTimetable>
+
+    @Query("DELETE FROM pending_timetables WHERE term = :term")
+    suspend fun deletePending(term: String)
+
+    @Query("SELECT * FROM sync_checks ORDER BY checkedAt DESC, scope DESC")
+    suspend fun checks(): List<SyncCheck>
+
+    @Query("DELETE FROM academic_changes") suspend fun clearChanges()
+    @Query("DELETE FROM pending_timetables") suspend fun clearPending()
+    @Query("DELETE FROM sync_checks") suspend fun clearChecks()
 
     @Query("SELECT * FROM exam_schedules ORDER BY id DESC")
     suspend fun examSchedules(): List<ExamSchedule>
@@ -176,8 +202,10 @@ internal interface ToolkitDao {
 }
 
 @Database(
-    entities = [Profile::class, GradeSnapshot::class, StoredTerm::class, StoredTimetable::class, Setting::class, ExamSchedule::class],
-    version = 1,
+    entities = [Profile::class, GradeSnapshot::class, StoredTerm::class, StoredTimetable::class, Setting::class,
+        ExamSchedule::class, PendingTimetable::class, StoredChange::class, SyncCheck::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(SnapshotConverters::class)
 internal abstract class ToolkitDatabase : RoomDatabase() {
@@ -202,6 +230,9 @@ internal data class ToolkitData(
     val syncPreferences: SyncPreferences = SyncPreferences(),
     val showNonCurrentWeekCourses: Boolean = false,
     val showTimetableWeekends: Boolean = true,
+    val unreadChanges: List<AcademicChange> = emptyList(),
+    val pendingTimetables: List<PendingTimetable> = emptyList(),
+    val lastModuleChecks: Map<CaptureKind, ModuleSyncState> = emptyMap(),
 ) {
     val grades = recordOverrides.applyTo(rawGrades)
     val stats = if (gradeHistory.isEmpty() && grades.isEmpty()) null else computeStats(grades)
@@ -235,6 +266,12 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
                 stored?.takeIf { it > 0 || goal == Goal.TotalMinimum || goal == Goal.DegreeMinimum } ?: goal.default
             },
             terms, exams,
+            unreadChanges = dao.unreadChanges().map(StoredChange::toChange),
+            pendingTimetables = dao.pending(),
+            lastModuleChecks = dao.checks().distinctBy { it.scope.substringBefore('/') }.associate {
+                val kind = CaptureKind.valueOf(it.scope.substringBefore('/'))
+                kind to ModuleSyncState(kind, SyncStep.Complete, it.checkedAt, it.summary)
+            },
             dynamicColorEnabled = settings.optBoolean(dynamicColorFlag, true),
             showNonCurrentWeekCourses = settings.optBoolean(showNonCurrentWeekCoursesFlag, false),
             showTimetableWeekends = settings.optBoolean(showTimetableWeekendsFlag, true),
@@ -271,81 +308,101 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         dao.putExams(listOf(ExamSchedule(capture.term, capture.label, Instant.now().epochSecond, capture.exams)))
     }
 
-    suspend fun saveCapture(batch: CaptureBatch, review: TimetableReview?, monday: LocalDate?, weeks: Int) = db.withTransaction {
-        batch.grades?.let { saveGrades(batch.gradeSource, it) }
-        batch.plan?.let { setSetting(teachingPlanKey, it.copy(savedAt = Instant.now().epochSecond).toJson()) }
-        batch.exams?.let { saveExams(it) }
-        batch.timetable?.let { capture ->
-            checkNotNull(review) { "请先核对课表" }
-            saveTimetable(capture, checkNotNull(monday) { "请选择学期起始日期" }, weeks, review.previous?.id)
-        }
-    }
-
-    suspend fun inspectSilentCapture(batch: CaptureBatch, capturedAt: Long, issues: List<String>): SilentSyncComparison = db.withTransaction {
-        val current = load()
+    suspend fun applyOnlineCapture(batch: CaptureBatch, capturedAt: Long, issues: List<String> = emptyList()):
+        Map<CaptureKind, String> = db.withTransaction {
+        val checks = dao.checks().associateBy(SyncCheck::scope)
         val summaries = mutableMapOf<CaptureKind, String>()
-        val grades = batch.grades?.let {
-            val changed = changedGradeCount(current.rawGrades, it)
-            summaries[CaptureKind.Grades] = if (changed == 0) "无变化" else "更新 $changed 条成绩记录"
-            it.takeIf { changed > 0 }
-        }
-        val plan = batch.plan?.let {
-            val previous = current.rawPlan
-            val changed = previous == null || previous.sourceId != it.sourceId || previous.programName != it.programName ||
-                previous.graduationCredits != it.graduationCredits || !sameRecords(previous.courses, it.courses)
-            summaries[CaptureKind.Plan] = if (changed) "教学计划更新" else "无变化"
-            it.takeIf { changed }
-        }
-        val existingExams = batch.exams?.let { captured -> current.exams.firstOrNull { it.id == captured.term } }
-        val exams = batch.exams?.let {
-            val changed = existingExams == null || existingExams.label != it.label || !sameRecords(existingExams.exams, it.exams)
-            summaries[CaptureKind.Exams] = if (changed) "考表更新" else "无变化"
-            it.takeIf { changed }
-        }
-        val timetable = batch.timetable?.let {
-            val term = current.terms.firstOrNull { term -> term.id == it.term }
-            val previous = latestTimetable(it.term)
-            val changes = diffTimetable(previous?.sessions.orEmpty(), it.sessions)
-            summaries[CaptureKind.Timetable] = when {
-                term == null -> "新学期课表"
-                changes.isNotEmpty() -> "更新 ${changes.size} 个课次"
-                else -> "无变化"
+        for (kind in CaptureKind.entries.filter(batch::contains)) {
+            val term = when (kind) {
+                CaptureKind.Exams -> batch.exams?.term
+                CaptureKind.Timetable -> batch.timetable?.term
+                else -> null
             }
-            TimetableReview(it, term, previous, changes).takeIf { term == null || changes.isNotEmpty() }
+            val scope = if (term == null) kind.name else "${kind.name}/$term"
+            val last = checks[scope]
+            if (last != null && last.checkedAt > capturedAt) {
+                summaries[kind] = last.summary
+                continue
+            }
+            val summary = when (kind) {
+                CaptureKind.Grades -> applyGrades(checkNotNull(batch.grades), capturedAt)
+                CaptureKind.Plan -> applyPlan(checkNotNull(batch.plan), capturedAt)
+                CaptureKind.Exams -> applyExams(checkNotNull(batch.exams), capturedAt)
+                CaptureKind.Timetable -> applyTimetable(checkNotNull(batch.timetable), capturedAt)
+            }
+            dao.putChecks(listOf(SyncCheck(scope, capturedAt, summary)))
+            summaries[kind] = summary
         }
-        val pending = PendingSyncReview(
-            capturedAt, CaptureBatch(grades, plan = plan, exams = exams, timetable = timetable?.capture), timetable,
-            SyncReviewBaseline(current.gradeHistory.firstOrNull()?.id, current.rawPlan, existingExams?.exams), issues,
-        ).takeIf(PendingSyncReview::hasAnyUpdate)
-        if (pending == null) {
-            if (existingExams != null) dao.putExams(listOf(existingExams.copy(checkedAt = maxOf(capturedAt, existingExams.checkedAt))))
-            batch.timetable?.let { captured -> dao.term(captured.term)?.let {
-                dao.putTerms(listOf(it.copy(checkedAt = maxOf(capturedAt, it.checkedAt))))
-            } }
-            if (issues.isEmpty() && summaries.size == CaptureKind.entries.size) setSetting(lastSilentSyncAtKey, capturedAt)
+        if (issues.isEmpty() && summaries.size == CaptureKind.entries.size) {
+            setSetting(lastSilentSyncAtKey, maxOf(settings().optLong(lastSilentSyncAtKey), capturedAt))
         }
-        SilentSyncComparison(pending, summaries)
+        summaries
     }
 
-    suspend fun savePendingSync(review: PendingSyncReview, monday: LocalDate?, weeks: Int) = db.withTransaction {
-        val current = load()
-        check(!review.hasGradeChanges || current.gradeHistory.firstOrNull()?.id == review.baseline.gradeSnapshot) {
-            "本机成绩已变化，请重新同步并核对"
+    private suspend fun recordChanges(kind: CaptureKind, term: String?, at: Long, changes: List<ChangeDetail>): String {
+        if (changes.isEmpty()) return "无变化"
+        dao.insertChanges(changes.map { it.stored(kind, term, at) })
+        return "更新 ${changes.size} 项"
+    }
+
+    private suspend fun applyGrades(records: List<CourseRecord>, at: Long): String {
+        val previous = dao.gradeHistory(defaultProfile).firstOrNull()
+        val changes = previous?.let {
+            val overrides = RecordOverrides.fromJson(settings().optJSONObject(recordOverridesKey))
+            gradeChanges(gradesFor(it.id), records, overrides)
+        }.orEmpty()
+        if (previous == null || changes.isNotEmpty()) {
+            dao.ensureProfile(Profile(defaultProfile, "默认档案", at))
+            dao.insertGrades(listOf(GradeSnapshot(UUID.randomUUID().toString(), defaultProfile, "webview", at, records)))
         }
-        check(!review.hasPlanChanges || current.rawPlan == review.baseline.plan) { "本机教学计划已变化，请重新同步并核对" }
-        review.batch.exams?.let { captured ->
-            check(current.exams.firstOrNull { it.id == captured.term }?.exams == review.baseline.exams) {
-                "本机考表已变化，请重新同步并核对"
+        return if (previous == null) "已保存 ${records.size} 条成绩" else recordChanges(CaptureKind.Grades, null, at, changes)
+    }
+
+    private suspend fun applyPlan(plan: TeachingPlan, at: Long): String {
+        val old = settings().optJSONObject(teachingPlanKey)?.let(TeachingPlan::fromJson)
+        val changes = old?.let { teachingPlanChanges(it, plan) }.orEmpty()
+        if (old == null || changes.isNotEmpty()) setSetting(teachingPlanKey, plan.copy(savedAt = at).toJson())
+        return if (old == null) "已保存教学计划" else recordChanges(CaptureKind.Plan, null, at, changes)
+    }
+
+    private suspend fun applyExams(capture: ExamCapture, at: Long): String {
+        val old = dao.examSchedules().firstOrNull { it.id == capture.term }
+        val changes = old?.let { examChanges(it.exams, capture.exams) }.orEmpty()
+        dao.putExams(listOf(ExamSchedule(capture.term, capture.label, at,
+            if (old != null && changes.isEmpty()) old.exams else capture.exams)))
+        return if (old == null) "已保存 ${capture.exams.size} 场考试" else recordChanges(CaptureKind.Exams, capture.term, at, changes)
+    }
+
+    private suspend fun applyTimetable(capture: TimetableCapture, at: Long): String {
+        val term = dao.term(capture.term)
+        val previous = if (term == null) dao.pending().firstOrNull { it.term == capture.term }?.sessions
+            else dao.latestTimetable(capture.term)?.sessions
+        val changes = previous?.let { timetableChanges(it, capture.sessions) }.orEmpty()
+        if (term == null) {
+            dao.putPending(listOf(PendingTimetable(capture.term, capture.label,
+                if (previous != null && changes.isEmpty()) previous else capture.sessions, at)))
+        } else {
+            dao.putTerms(listOf(term.copy(label = capture.label, weeks = maxOf(term.weeks, capture.sessions.lastWeek()), checkedAt = at)))
+            if (changes.isNotEmpty() || previous == null) {
+                dao.insertVersions(listOf(StoredTimetable(UUID.randomUUID().toString(), term.id, at, capture.sessions)))
             }
         }
-        review.timetableReview?.let { captured ->
-            val term = current.terms.firstOrNull { it.id == captured.capture.term }
-            check(term?.monday == captured.term?.monday && term?.configuredWeeks == captured.term?.configuredWeeks) {
-                "本机学期设置已变化，请重新同步并核对"
-            }
-        }
-        saveCapture(review.batch, review.timetableReview, monday, weeks)
-        if (review.issues.isEmpty()) setSetting(lastSilentSyncAtKey, review.capturedAt)
+        return if (previous == null) {
+            if (term == null) "已保存，待设置学期起始日期" else "已保存课表"
+        } else recordChanges(CaptureKind.Timetable, capture.term, at, changes)
+    }
+
+    suspend fun markChangesRead(ids: List<String>) = db.withTransaction {
+        ids.distinct().chunked(500).forEach { dao.markRead(it) }
+    }
+
+    suspend fun configurePendingTerm(term: String, monday: LocalDate, weeks: Int) = db.withTransaction {
+        val pending = checkNotNull(dao.pending().firstOrNull { it.term == term }) { "待设置的学期已变化，请重新打开" }
+        validateTerm(monday, weeks, pending.sessions.lastWeek())
+        dao.putTerms(listOf(StoredTerm(term, pending.label, monday.toEpochDay(), weeks, pending.capturedAt)))
+        dao.insertVersions(listOf(StoredTimetable(UUID.randomUUID().toString(), term, pending.capturedAt, pending.sessions)))
+        dao.deletePending(term)
+        dao.putChecks(listOf(SyncCheck("${CaptureKind.Timetable.name}/$term", pending.capturedAt, "已保存课表")))
     }
 
     private suspend fun settings(): JSONObject {
@@ -360,8 +417,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
     suspend fun saveTermSettings(term: String, monday: LocalDate, weeks: Int) = db.withTransaction {
         val current = checkNotNull(dao.term(term)) { "学期已不存在" }
         val courseWeek = dao.latestTimetable(term)?.sessions.orEmpty().lastWeek()
-        val exams = dao.examSchedules().firstOrNull { it.id == term }?.exams.orEmpty()
-        validateTerm(monday, weeks, maxOf(courseWeek, lastExamWeek(monday, exams)))
+        validateTerm(monday, weeks, courseWeek)
         dao.putTerms(listOf(current.copy(startDay = monday.toEpochDay(), weeks = weeks)))
     }
 
@@ -403,6 +459,17 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
             jsonObject("id" to schedule.id, "label" to schedule.label, "checkedAt" to iso(schedule.checkedAt),
                 "exams" to JSONArray(schedule.exams.map(Exam::toJson)))
         }),
+        "pendingTimetables" to JSONArray(dao.pending().map {
+            jsonObject("id" to it.term, "label" to it.label, "capturedAt" to iso(it.capturedAt),
+                "sessions" to JSONArray(it.sessions.map(ClassSession::toJson)))
+        }),
+        "academicChanges" to JSONArray(dao.changes().map {
+            jsonObject("id" to it.id, "kind" to it.kind, "term" to it.term, "action" to it.action, "title" to it.title,
+                "capturedAt" to iso(it.capturedAt), "payload" to JSONObject(it.payload), "isRead" to it.isRead)
+        }),
+        "syncChecks" to JSONArray(dao.checks().map {
+            jsonObject("id" to it.scope, "checkedAt" to iso(it.checkedAt), "summary" to it.summary)
+        }),
         "preferences" to settings(),
     ))
 
@@ -417,6 +484,9 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         dao.clearProfiles()
         dao.clearTerms()
         dao.clearExams()
+        dao.clearPending()
+        dao.clearChanges()
+        dao.clearChecks()
         dao.insertProfiles(target.getJSONArray("profiles").objects().map {
             Profile(it.getString("id"), it.getString("name"), timestamp(it.getString("createdAt")).epochSecond, it.getString("rulePreset"))
         })
@@ -436,6 +506,18 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         dao.putExams(target.getJSONArray("exams").objects().map {
             ExamSchedule(it.getString("id"), it.getString("label"), timestamp(it.getString("checkedAt")).epochSecond,
                 it.getJSONArray("exams").objects().map(Exam::fromJson))
+        })
+        dao.putPending(target.getJSONArray("pendingTimetables").objects().map {
+            PendingTimetable(it.getString("id"), it.getString("label"), it.getJSONArray("sessions").objects().map(ClassSession::fromJson),
+                timestamp(it.getString("capturedAt")).epochSecond)
+        })
+        dao.insertChanges(target.getJSONArray("academicChanges").objects().map {
+            StoredChange(it.getString("id"), it.getString("kind"), it.value("term") as String?, it.getString("action"),
+                it.getString("title"), timestamp(it.getString("capturedAt")).epochSecond, it.getJSONObject("payload").toString(),
+                it.getBoolean("isRead"))
+        })
+        dao.putChecks(target.getJSONArray("syncChecks").objects().map {
+            SyncCheck(it.getString("id"), timestamp(it.getString("checkedAt")).epochSecond, it.getString("summary"))
         })
         val preferences = target.getJSONObject("preferences")
         preferenceLabels.keys.forEach { setSetting(it, preferences.value(it)) }

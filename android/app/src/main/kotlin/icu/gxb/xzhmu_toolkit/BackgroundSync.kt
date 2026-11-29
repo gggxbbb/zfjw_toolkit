@@ -16,7 +16,7 @@ internal data class SyncPreferences(
     val lastSilentAt: Long = 0,
 )
 
-internal enum class SyncIndicatorStatus { Idle, RefreshingSession, SyncingData, UpToDate, PendingReview, NeedsAuth, PartialOrFailed, Offline }
+internal enum class SyncIndicatorStatus { Idle, RefreshingSession, SyncingData, UpToDate, NeedsAuth, PartialOrFailed, Offline }
 internal enum class SessionHealth { Unknown, NotSignedIn, Valid, Expired }
 
 internal data class ModuleSyncState(

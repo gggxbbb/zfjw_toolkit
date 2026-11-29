@@ -22,11 +22,14 @@ internal enum class BackupTable(val section: String, val label: String, val fiel
     Terms("terms", "课表学期", listOf("id", "label", "monday", "weeks", "checkedAt")),
     Versions("versions", "课表快照", listOf("id", "term", "capturedAt", "sessions")),
     Exams("exams", "考表学期", listOf("id", "label", "checkedAt", "exams")),
+    Pending("pendingTimetables", "待设置的学期", listOf("id", "label", "capturedAt", "sessions")),
+    Changes("academicChanges", "教务变化", listOf("id", "kind", "term", "action", "title", "capturedAt", "payload", "isRead")),
+    Checks("syncChecks", "模块检查记录", listOf("id", "checkedAt", "summary")),
 }
 
 internal val timestamps = setOf("createdAt", "capturedAt", "checkedAt")
 private const val backupFormat = "xzhmu-toolkit-backup"
-private const val backupVersion = 2
+private const val backupVersion = 3
 private val strictJson = GsonBuilder().setStrictness(Strictness.STRICT).create()
 private val backupDatePattern = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})?""")
 
@@ -67,10 +70,17 @@ internal class BackupDocument private constructor(private val root: JSONObject) 
             require(parsed?.isJsonObject == true) { "备份必须为 JSON 对象" }
             val root = JSONObject(parsed.toString())
             require(root.value("format") == backupFormat) { "文件格式须为徐医工具箱完整备份" }
-            root.integer("version", backupVersion..backupVersion)
+            val version = root.integer("version", 2..backupVersion)
             backupDate(root.string("exportedAt", nonempty = true))
             root.string("appVersion", nonempty = true)
             val data = root.getJSONObject("data")
+            if (version == 2) {
+                for (table in listOf(BackupTable.Pending, BackupTable.Changes, BackupTable.Checks)) {
+                    require(!data.has(table.section)) { "备份版本与数据不一致" }
+                    data.put(table.section, JSONArray())
+                }
+                root.put("version", backupVersion)
+            }
             data.checkKeys("备份数据", BackupTable.entries.map(BackupTable::section) + "preferences")
             val ids = BackupTable.entries.associateWith { table ->
                 val unique = mutableSetOf<String>()
@@ -107,11 +117,21 @@ internal class BackupDocument private constructor(private val root: JSONObject) 
             }
             for (schedule in data.getJSONArray("exams").objects()) {
                 schedule.string("label", nonempty = true)
-                schedule.getJSONArray("exams").objects().forEach { entry ->
-                    entry.checkKeys("考试", Exam.fields)
-                    Exam.fields.forEach { entry.string(it, nonempty = it == "name") }
-                    Exam.fromJson(entry)
-                }
+                schedule.getJSONArray("exams").objects().forEach(::validateExam)
+            }
+            for (pending in data.getJSONArray("pendingTimetables").objects()) {
+                require(pending.getString("id") !in ids.getValue(BackupTable.Terms)) { "学期已设置起始日期" }
+                pending.string("label", nonempty = true)
+                pending.getJSONArray("sessions").objects().forEach(::validateSession)
+            }
+            data.getJSONArray("academicChanges").objects().forEach(::validateAcademicChange)
+            for (check in data.getJSONArray("syncChecks").objects()) {
+                val id = check.getString("id")
+                val kind = CaptureKind.valueOf(id.substringBefore('/'))
+                if (kind == CaptureKind.Exams || kind == CaptureKind.Timetable) {
+                    require(id.substringAfter('/', "").isNotBlank()) { "缺少同步学期" }
+                } else require(id == kind.name) { "同步模块标识无效" }
+                check.string("summary")
             }
             validatePreferences(data.getJSONObject("preferences"))
             return BackupDocument(root)
@@ -152,6 +172,10 @@ internal fun previewBackup(incoming: BackupDocument, local: BackupDocument): Bac
         merged.put(table.section, JSONArray(rows.values))
         added[table] = newCount
         skipped[table] = sameCount
+    }
+    val terms = merged.getJSONArray("terms").objects().map { it.getString("id") }.toSet()
+    for (pending in merged.getJSONArray("pendingTimetables").objects()) {
+        if (pending.getString("id") in terms) conflicts.add("学期 ${pending.getString("id")} 的起始日期设置不同")
     }
     val localPreferences = local.data.getJSONObject("preferences")
     val incomingPreferences = incoming.data.getJSONObject("preferences")
@@ -207,6 +231,43 @@ private fun JSONObject.boolean(key: String) {
 private fun validateRecord(record: JSONObject) {
     record.checkKeys("成绩记录", recordFields)
     recordFields.filter { record.value(it) != null }.forEach { record.string(it) }
+}
+
+private fun validateExam(entry: JSONObject) {
+    entry.checkKeys("考试", Exam.fields)
+    Exam.fields.forEach { entry.string(it, nonempty = it == "name") }
+    Exam.fromJson(entry)
+}
+
+private fun validateAcademicChange(row: JSONObject) {
+    val kind = CaptureKind.valueOf(row.string("kind"))
+    if (kind == CaptureKind.Exams || kind == CaptureKind.Timetable) row.string("term", nonempty = true)
+    else require(row.value("term") == null) { "教务变化的学期无效" }
+    row.string("title")
+    row.boolean("isRead")
+    val payload = row.getJSONObject("payload")
+    payload.checkKeys("变化内容", listOf("before", "after", "details"))
+    val details = payload.getJSONArray("details")
+    require((0 until details.length()).all { details.get(it) is String }) { "变化说明须为文本" }
+    val old = payload.value("before")
+    val new = payload.value("after")
+    require(old != null || new != null) { "缺少变化前后内容" }
+    val action = if (old == null) "新增" else if (new == null) "取消" else "调整"
+    require(row.value("action") == action) { "教务变化类型与内容不符" }
+    for (value in listOfNotNull(old, new)) {
+        require(value is JSONObject) { "教务记录须为对象" }
+        when (kind) {
+            CaptureKind.Grades -> validateRecord(value)
+            CaptureKind.Exams -> validateExam(value)
+            CaptureKind.Timetable -> validateSession(value)
+            CaptureKind.Plan -> if (value.has("programName")) {
+                value.checkKeys("教学计划", listOf("programName", "sourceId", "graduationCredits"))
+                value.string("programName")
+                value.nonnegative("graduationCredits")
+                if (value.value("sourceId") != null) value.string("sourceId")
+            } else validateCourse(value)
+        }
+    }
 }
 
 private fun validateSession(session: JSONObject) {

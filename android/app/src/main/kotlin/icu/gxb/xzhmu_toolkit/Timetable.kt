@@ -148,7 +148,7 @@ internal data class TimetableTerm(
 internal fun validateTerm(monday: LocalDate, weeks: Int, lastWeek: Int) {
     require(monday.dayOfWeek == DayOfWeek.MONDAY) { "请选择周一作为学期起始日期" }
     require(weeks in 1..60) { "学期总周数须为 1–60" }
-    require(weeks >= lastWeek) { "总周数至少需要覆盖最后一个课次或考试所在的第 $lastWeek 周" }
+    require(weeks >= lastWeek) { "总周数至少需要覆盖最后一个课次所在的第 $lastWeek 周" }
 }
 
 private val weekPattern = Regex("""(\d+)(?:-(\d+))?(?:周)?(?:\(([单双])(?:周)?\))?""")

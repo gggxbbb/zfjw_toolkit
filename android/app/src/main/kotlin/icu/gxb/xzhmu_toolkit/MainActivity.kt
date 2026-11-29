@@ -73,11 +73,14 @@ import androidx.navigation.navArgument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
@@ -123,8 +126,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     var selectedWeek by mutableStateOf<Int?>(null)
     var backgroundSync by mutableStateOf(BackgroundSyncState())
         private set
-    var pendingSync by mutableStateOf<PendingSyncReview?>(null)
-        private set
+    private val dataAccess = Mutex()
     var dormRefreshing by mutableStateOf(false)
         private set
     private val startupSyncScheduler = StartupSyncScheduler()
@@ -158,7 +160,9 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         val previousModules = backgroundSync.modules
         backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
             issues = emptyList(), modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
-        val runner = HeadlessCapture(getApplication(), purpose, if (capturing) data?.rawPlan?.sourceId else null)
+        val runner = HeadlessCapture(getApplication(), purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues ->
+            startOnlineSave(batch, issues)
+        }
         headless = runner
         backgroundJob = viewModelScope.launch {
             try {
@@ -168,7 +172,6 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                     })
                 }
                 val now = Instant.now().epochSecond
-                if (!outcome.needsAuth) outcome.batch?.let { checkCapturedUpdates(it, now, outcome.issues) }
                 val status = when {
                     outcome.needsAuth -> SyncIndicatorStatus.NeedsAuth
                     outcome.batch != null -> backgroundSync.status
@@ -229,22 +232,46 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true && pendingSync == null
+    private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true
 
-    suspend fun checkCapturedUpdates(batch: CaptureBatch, checkedAt: Long, issues: List<String>) {
-        val comparison = withContext(Dispatchers.IO) { store.inspectSilentCapture(batch, checkedAt, issues) }
-        pendingSync = comparison.pending
+    fun startOnlineSave(batch: CaptureBatch, issues: List<String>, checkedAt: Long = Instant.now().epochSecond) =
+        viewModelScope.async {
+            dataAccess.withLock {
+                val (summaries, latest) = try {
+                    withContext(Dispatchers.IO) { store.applyOnlineCapture(batch, checkedAt, issues) to store.load() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    recordCaptureFailure(listOf(error.localizedMessage ?: "无法保存教务数据"))
+                    throw error
+                }
+                data = latest
+                recordOnlineResult(summaries, checkedAt, issues)
+            }
+        }
+
+    fun recordCaptureFailure(issues: List<String>) = recordOnlineResult(emptyMap(), Instant.now().epochSecond, issues)
+
+    private fun recordOnlineResult(summaries: Map<CaptureKind, String>, checkedAt: Long, issues: List<String>) {
+        val attempted = summaries.keys + CaptureKind.entries.filter { kind -> issues.any { it.startsWith("${kind.label}：") } }
+        val unresolved = backgroundSync.issues.filter { message ->
+            CaptureKind.entries.any { it !in attempted && message.startsWith("${it.label}：") }
+        } + issues
         backgroundSync = backgroundSync.copy(
-            status = when {
-                comparison.pending != null -> SyncIndicatorStatus.PendingReview
-                issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
-                else -> SyncIndicatorStatus.UpToDate
-            },
+            status = if (unresolved.isEmpty()) SyncIndicatorStatus.UpToDate else SyncIndicatorStatus.PartialOrFailed,
+            session = if (summaries.isNotEmpty()) SessionHealth.Valid else backgroundSync.session,
+            sessionCheckedAt = if (summaries.isNotEmpty()) checkedAt else backgroundSync.sessionCheckedAt,
+            lastSuccessAt = if (summaries.isNotEmpty() && issues.isEmpty()) checkedAt else backgroundSync.lastSuccessAt,
             modules = backgroundSync.modules.map { module ->
-                val summary = comparison.summaries[module.kind]
-                if (summary == null) module else module.copy(status = SyncStep.Complete, checkedAt = checkedAt, summary = summary)
+                val summary = summaries[module.kind]
+                val issue = issues.firstOrNull { it.startsWith("${module.kind.label}：") }
+                when {
+                    summary != null -> module.copy(status = SyncStep.Complete, checkedAt = checkedAt, summary = summary)
+                    issue != null -> module.copy(status = SyncStep.Skipped, checkedAt = checkedAt, summary = "同步失败")
+                    else -> module
+                }
             },
-            issues = issues,
+            issues = unresolved.distinct(),
         )
     }
 
@@ -266,44 +293,6 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
 
     fun leaveForegroundCapture() {
         foregroundCaptures--
-    }
-
-    fun recordManualCapture(batch: CaptureBatch, verified: Boolean, issues: List<String>) {
-        if (!verified) return
-        val now = Instant.now().epochSecond
-        if (CaptureKind.entries.all(batch::contains)) pendingSync = null
-        backgroundSync = backgroundSync.copy(
-            status = when {
-                pendingSync != null -> SyncIndicatorStatus.PendingReview
-                issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
-                else -> SyncIndicatorStatus.Idle
-            },
-            session = SessionHealth.Valid,
-            sessionCheckedAt = now,
-            lastSuccessAt = now,
-            modules = backgroundSync.modules.map { module ->
-                if (batch.contains(module.kind)) {
-                    val checkedAt = if (module.kind == CaptureKind.Plan) data?.rawPlan?.savedAt else now
-                    module.copy(status = SyncStep.Complete, checkedAt = checkedAt, summary = "已同步")
-                } else module
-            },
-            issues = issues,
-        )
-    }
-
-    fun finishPendingSync(review: PendingSyncReview) {
-        pendingSync = null
-        backgroundSync = backgroundSync.copy(
-            status = if (review.issues.isEmpty()) SyncIndicatorStatus.Idle else SyncIndicatorStatus.PartialOrFailed,
-            lastSuccessAt = Instant.now().epochSecond,
-            modules = backgroundSync.modules.map { module ->
-                when {
-                    !review.batch.contains(module.kind) -> module
-                    module.kind == CaptureKind.Plan -> module.copy(status = SyncStep.Complete, checkedAt = data?.rawPlan?.savedAt, summary = "已同步")
-                    else -> module.copy(summary = "已保存")
-                }
-            },
-        )
     }
 
     init {
@@ -334,8 +323,10 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         busy = true
         viewModelScope.launch {
             try {
-                val next = withContext(Dispatchers.IO) { operation() }
-                onSuccess(next)
+                dataAccess.withLock {
+                    val next = withContext(Dispatchers.IO) { operation() }
+                    onSuccess(next)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -368,7 +359,6 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     CaptureExams("同步考表"),
     Sync("同步教务数据"),
     SyncLogin("登录数字徐医"),
-    SyncReview("核对同步结果"),
     DormElectricity("宿舍电量"),
 }
 
@@ -485,7 +475,6 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.CaptureExams.name) { CaptureScreen(CaptureKind.Exams, model, back) }
                         composable(Destination.Sync.name) { CaptureScreen(null, model, back) }
                         composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
-                        composable(Destination.SyncReview.name) { PendingCaptureReviewScreen(model, open, back) }
                         composable(Destination.DormElectricity.name) {
                             DormElectricitySettingsScreen(model.dormRefreshing, model::refreshDormElectricityNow, back)
                         }

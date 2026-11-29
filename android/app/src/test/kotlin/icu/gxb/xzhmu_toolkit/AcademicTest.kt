@@ -79,4 +79,16 @@ class AcademicTest {
         assertTrue(csv.endsWith("\r\n"))
         assertFalse(csv.contains("null"))
     }
+
+    @Test
+    fun rejectsIncompleteGradeAndPlanRecords() {
+        val validRow = """<tr class="jqgrow"><td aria-describedby="tabGrid_kch">C1</td></tr>"""
+        val decoration = """<tr class="jqgrow"><td colspan="4">成绩列表</td></tr>"""
+        val partialRow = """<tr class="jqgrow"><td aria-describedby="tabGrid_bfzcj">80</td></tr>"""
+        fun gradeTable(other: String) = """<table id="tabGrid">$validRow$other</table>"""
+        assertEquals("C1", parseGradeHtml(gradeTable(decoration)).single().key)
+        assertThrows(IllegalArgumentException::class.java) { parseGradeHtml(gradeTable(partialRow)) }
+        val plan = JSONObject().put("courses", JSONArray().put(jsonObject("kch" to "C1")).put(jsonObject("xf" to "2")))
+        assertThrows(IllegalArgumentException::class.java) { parseTeachingPlan(plan) }
+    }
 }

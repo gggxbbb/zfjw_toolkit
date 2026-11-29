@@ -5,17 +5,20 @@ import org.jsoup.Jsoup
 
 internal fun parseGradeHtml(html: String): List<CourseRecord> {
     val grid = requireNotNull(Jsoup.parse(html).getElementById("tabGrid")) { "文件中未找到成绩表格" }
-    return grid.select("tr.jqgrow").map { row ->
+    return grid.select("tr.jqgrow").mapNotNull { row ->
         val values = JSONObject()
         row.select("td[aria-describedby^=tabGrid_]").forEach { cell ->
-            values.put(cell.attr("aria-describedby").removePrefix("tabGrid_"), cell.wholeText())
+            val field = cell.attr("aria-describedby").removePrefix("tabGrid_")
+            if (field in recordFields) values.put(field, cell.wholeText())
         }
-        CourseRecord.fromJson(values, captured = true)
-    }.filter { it.key.isNotEmpty() }
+        if (values.length() == 0) return@mapNotNull null
+        CourseRecord.fromJson(values, captured = true).also { require(it.key.isNotEmpty()) { "成绩记录缺少课程代码和名称" } }
+    }
 }
 
 internal fun parseTeachingPlan(payload: JSONObject): TeachingPlan {
-    val courses = payload.getJSONArray("courses").objects().map(PlannedCourse::fromCapture).filter { it.key.isNotEmpty() }
+    val courses = payload.getJSONArray("courses").objects().map(PlannedCourse::fromCapture)
+    require(courses.all { it.key.isNotEmpty() }) { "教学计划课程缺少代码和名称" }
     require(courses.isNotEmpty()) { "未读取到教学计划课程" }
     val credits = number(payload.text("graduationCredits"))?.takeIf { it > 0 } ?: courses.sumOf(PlannedCourse::credits)
     val sourceId = (payload.value("planId") as String?)?.takeIf(String::isNotBlank)

@@ -193,7 +193,7 @@ private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel) {
     val enabled = !LocalBusy.current
     SettingsGroup("同步与会话") {
         SyncSettingSwitch("启动时自动静默同步", Icons.Rounded.Sync,
-            "打开应用时检查教务更新，发现变化后提醒核对", preferences.autoOnLaunch, enabled) {
+            "打开应用时检查并保存教务更新，在首页查看变化", preferences.autoOnLaunch, enabled) {
             model.setting(autoSyncOnLaunchFlag, it)
         }
         SettingsRow("自动同步间隔", Icons.Rounded.Schedule, syncIntervalLabel(preferences.intervalHours),

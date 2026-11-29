@@ -9,6 +9,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 class DormElectricityUnitTest {
@@ -229,6 +230,57 @@ class DormElectricityUnitTest {
         val day = 86_400_000L
         val readings = listOf(ElectricityReading(1 * day, 20.0), ElectricityReading(3 * day, 12.0))
         assertEquals(4.0, electricityDailyUsage(readings, listOf(DormDailyUsage("11-29", "星期日", 1.0)), refDate)!!, 0.0001)
+    }
+
+    @Test
+    fun homeUsesMeterCollectionTimeForDepletionAndLowBalance() {
+        val now = LocalDateTime.parse("2026-11-29T18:00:00")
+        val sample = DormElectricitySnapshot(
+            account = DormAccount("school", "student"), targetRoom = null, currentRoom = "101", meterType = "51101",
+            readings = listOf(ElectricityReading(now.atZone(campusZone).toInstant().toEpochMilli(), 0.0)),
+            thresholdKwh = 0.0, thresholdDays = 0.0, lastReboundAt = 0, lastError = "",
+            collectedAt = "2026-11-28 18:00:00", todayUse = 3.0,
+        )
+        val atBoundary = sample.homeSignal(now)
+        assertTrue(atBoundary.fresh && atBoundary.depleted)
+        assertFalse(atBoundary.low)
+        assertNull(atBoundary.todayUse)
+        assertEquals(DormHomeSignal(), sample.homeSignal(now.plusSeconds(1)))
+        for (date in listOf("", "2026-11-29", "2026-11-29 18:00:01")) {
+            assertEquals(DormHomeSignal(), sample.copy(collectedAt = date).homeSignal(now))
+        }
+        val latest = sample.latest!!
+        assertTrue(sample.copy(readings = listOf(latest.copy(balance = -0.5))).homeSignal(now).depleted)
+        val low = sample.copy(readings = listOf(latest.copy(balance = 5.0)), thresholdKwh = 10.0).homeSignal(now)
+        assertTrue(low.low && !low.depleted)
+    }
+
+    @Test
+    fun comparesYesterdayWithTheMedianOfPreviousCompletedDays() {
+        val now = LocalDateTime.parse("2027-01-02T10:00:00")
+        val sample = DormElectricitySnapshot(
+            account = DormAccount("school", "student"), targetRoom = null, currentRoom = "101", meterType = "51101",
+            readings = listOf(ElectricityReading(now.atZone(campusZone).toInstant().toEpochMilli(), 50.0)),
+            thresholdKwh = 10.0, thresholdDays = 3.0, lastReboundAt = 0, lastError = "",
+            collectedAt = "2027-01-02 08:00:00",
+        )
+        val baseline = listOf(DormDailyUsage("12-31", "", 4.0), DormDailyUsage("12-30", "", 1.0), DormDailyUsage("12-28", "", 10.0))
+        val partialToday = DormDailyUsage("01-02", "", 20.0)
+        fun change(use: Double, days: List<DormDailyUsage> = baseline): DormUsageChange? {
+            val usage = days + partialToday + DormDailyUsage("2027-01-01", "", use)
+            return sample.copy(weeklyUsage = usage).homeSignal(now).usageChange
+        }
+        assertEquals(DormUsageChange(6.0, 4.0), change(6.0))
+        assertEquals(DormUsageChange(2.0, 4.0), change(2.0))
+        assertEquals(DormUsageChange(6.3, 4.2), change(6.3, baseline.map { it.copy(use = 4.2) }))
+        assertNull(change(5.99))
+        assertNull(change(2.0, baseline.map { it.copy(use = 1.0) }))
+        assertNull(change(12.0, baseline.map { it.copy(use = 10.0) }))
+        assertNull(change(8.0, baseline.map { it.copy(use = 0.0) }))
+        assertNull(change(8.0, baseline.take(2) + DormDailyUsage("12-26", "", 4.0)))
+        assertNull(sample.copy(weeklyUsage = baseline + partialToday).homeSignal(now).usageChange)
+        val old = sample.copy(collectedAt = "2027-01-01 18:00:00", weeklyUsage = baseline + DormDailyUsage("01-01", "", 8.0))
+        assertNull(old.homeSignal(now).usageChange)
     }
 
     @Test
