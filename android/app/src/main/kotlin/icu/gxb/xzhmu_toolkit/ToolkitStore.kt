@@ -266,6 +266,73 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         }
     }
 
+    suspend fun inspectSilentCapture(batch: CaptureBatch, capturedAt: Long, issues: List<String>): SilentSyncComparison = db.withTransaction {
+        val current = load()
+        val summaries = mutableMapOf<CaptureKind, String>()
+        val grades = batch.grades?.let {
+            val changed = changedGradeCount(current.rawGrades, it)
+            summaries[CaptureKind.Grades] = if (changed == 0) "无变化" else "更新 $changed 条成绩记录"
+            it.takeIf { changed > 0 }
+        }
+        val plan = batch.plan?.let {
+            val previous = current.rawPlan
+            val changed = previous == null || previous.programName != it.programName || previous.graduationCredits != it.graduationCredits ||
+                !sameRecords(previous.courses, it.courses)
+            summaries[CaptureKind.Plan] = if (changed) "教学计划更新" else "无变化"
+            it.takeIf { changed }
+        }
+        val existingExams = batch.exams?.let { captured -> current.exams.firstOrNull { it.id == captured.term } }
+        val exams = batch.exams?.let {
+            val changed = existingExams == null || existingExams.label != it.label || !sameRecords(existingExams.exams, it.exams)
+            summaries[CaptureKind.Exams] = if (changed) "考表更新" else "无变化"
+            it.takeIf { changed }
+        }
+        val timetable = batch.timetable?.let {
+            val term = current.terms.firstOrNull { term -> term.id == it.term }
+            val previous = latestTimetable(it.term)
+            val changes = diffTimetable(previous?.sessions.orEmpty(), it.sessions)
+            summaries[CaptureKind.Timetable] = when {
+                term == null -> "新学期课表"
+                changes.isNotEmpty() -> "更新 ${changes.size} 个课次"
+                else -> "无变化"
+            }
+            TimetableReview(it, term, previous, changes).takeIf { term == null || changes.isNotEmpty() }
+        }
+        val pending = PendingSyncReview(
+            capturedAt, CaptureBatch(grades, plan = plan, exams = exams, timetable = timetable?.capture), timetable,
+            SyncReviewBaseline(current.gradeHistory.firstOrNull()?.id, current.rawPlan, existingExams?.exams), issues,
+        ).takeIf(PendingSyncReview::hasAnyUpdate)
+        if (pending == null) {
+            if (existingExams != null) dao.putExams(listOf(existingExams.copy(checkedAt = maxOf(capturedAt, existingExams.checkedAt))))
+            batch.timetable?.let { captured -> dao.term(captured.term)?.let {
+                dao.putTerms(listOf(it.copy(checkedAt = maxOf(capturedAt, it.checkedAt))))
+            } }
+            if (issues.isEmpty() && summaries.size == CaptureKind.entries.size) setSetting(lastSilentSyncAtKey, capturedAt)
+        }
+        SilentSyncComparison(pending, summaries)
+    }
+
+    suspend fun savePendingSync(review: PendingSyncReview, monday: LocalDate?, weeks: Int) = db.withTransaction {
+        val current = load()
+        check(!review.hasGradeChanges || current.gradeHistory.firstOrNull()?.id == review.baseline.gradeSnapshot) {
+            "本机成绩已变化，请重新同步并核对"
+        }
+        check(!review.hasPlanChanges || current.rawPlan == review.baseline.plan) { "本机教学计划已变化，请重新同步并核对" }
+        review.batch.exams?.let { captured ->
+            check(current.exams.firstOrNull { it.id == captured.term }?.exams == review.baseline.exams) {
+                "本机考表已变化，请重新同步并核对"
+            }
+        }
+        review.timetableReview?.let { captured ->
+            val term = current.terms.firstOrNull { it.id == captured.capture.term }
+            check(term?.monday == captured.term?.monday && term?.weeks == captured.term?.weeks) {
+                "本机学期设置已变化，请重新同步并核对"
+            }
+        }
+        saveCapture(review.batch, review.timetableReview, monday, weeks)
+        if (review.issues.isEmpty()) setSetting(lastSilentSyncAtKey, review.capturedAt)
+    }
+
     private suspend fun settings(): JSONObject {
         val saved = dao.settings().filter { it.key in preferenceLabels }.associate { it.key to JSONArray(it.json).get(0) }
         return jsonObject(*preferenceLabels.keys.map { it to saved[it] }.toTypedArray())

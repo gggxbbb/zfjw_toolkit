@@ -94,6 +94,12 @@ internal data class CaptureBatch(
     val timetable: TimetableCapture? = null,
 ) {
     val isEmpty get() = grades == null && plan == null && exams == null && timetable == null
+    fun contains(kind: CaptureKind) = when (kind) {
+        CaptureKind.Grades -> grades != null
+        CaptureKind.Plan -> plan != null
+        CaptureKind.Exams -> exams != null
+        CaptureKind.Timetable -> timetable != null
+    }
 }
 
 internal data class TimetableReview(
@@ -103,24 +109,27 @@ internal data class TimetableReview(
     val changes: List<SessionChange>,
 )
 
-private enum class BrowserStage { Idle, Fetching, Portal, Review, Failed }
+private enum class BrowserStage { Idle, Fetching, Probing, Portal, Review, Failed }
+internal enum class CapturePurpose { Foreground, DataSync, SessionKeepAlive }
 internal enum class SyncStep(val text: String, val meaning: Meaning) {
     Pending("待开始", Meaning.Neutral), Active("进行中", Meaning.Info),
     Complete("已完成", Meaning.Success), Skipped("已跳过", Meaning.Warning),
 }
 
-private val CaptureKind.icon: ImageVector get() = when (this) {
+internal val CaptureKind.icon: ImageVector get() = when (this) {
     CaptureKind.Grades -> Icons.Rounded.Assessment
     CaptureKind.Plan -> Icons.Rounded.School
     CaptureKind.Exams -> Icons.Rounded.Event
     CaptureKind.Timetable -> Icons.Rounded.CalendarMonth
 }
 
-private class CampusCapture(
+internal class CampusCapture(
     private val context: Context,
-    val queue: List<CaptureKind>,
+    private val queue: List<CaptureKind>,
     private val requestedTimetable: String?,
+    private val purpose: CapturePurpose = CapturePurpose.Foreground,
 ) {
+    private val headless get() = purpose != CapturePurpose.Foreground
     private var position = 0
     private var stage = BrowserStage.Idle
     private var portalOpened = false
@@ -145,22 +154,37 @@ private class CampusCapture(
         private set
     var failure by mutableStateOf<String?>(null)
         private set
+    var needsAuth by mutableStateOf(false)
+        private set
+    var sessionVerified by mutableStateOf(false)
+        private set
+    var sessionCheckFinished by mutableStateOf(false)
+        private set
 
     private val current get() = queue.getOrNull(position)
     val timeoutMillis get() = if (stage == BrowserStage.Portal && desktopPortal) 20_000L else 60_000L
 
     fun progress(kind: CaptureKind) = steps[kind] ?: if (kind in queue) SyncStep.Pending else SyncStep.Skipped
 
-    fun createView(): FrameLayout = object : FrameLayout(context) {
+    fun createView(startWithPortal: Boolean): FrameLayout = object : FrameLayout(context) {
         override fun onInterceptTouchEvent(event: MotionEvent) = !interactive || super.onInterceptTouchEvent(event)
         override fun onTouchEvent(event: MotionEvent) = !interactive || super.onTouchEvent(event)
     }.also { container ->
         frame = container
+        initialize(startWithPortal)
+    }
+
+    fun startHidden() {
+        check(headless && frame == null)
+        initialize()
+    }
+
+    private fun initialize(startWithPortal: Boolean = false) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             fail("请更新 Android System WebView 后重新同步")
         } else {
             install(createWebView())
-            start()
+            if (startWithPortal) signIn() else start()
         }
     }
 
@@ -173,7 +197,11 @@ private class CampusCapture(
         portalOpened = false
         result = null
         failure = null
+        needsAuth = false
+        sessionVerified = false
+        sessionCheckFinished = false
         if (CookieManager.getInstance().getCookie("https://$academicHost/").isNullOrBlank()) openPortal()
+        else if (purpose == CapturePurpose.SessionKeepAlive) probeSession()
         else fetch()
     }
 
@@ -200,6 +228,7 @@ private class CampusCapture(
     fun timedOut() {
         when (stage) {
             BrowserStage.Fetching -> skip("等待学校返回${current?.label.orEmpty()}超时")
+            BrowserStage.Probing -> fail("教务系统会话检查超时")
             BrowserStage.Portal -> {
                 if (desktopPortal && Uri.parse(active?.url.orEmpty()).host == portalHost) {
                     offerPortal()
@@ -236,6 +265,17 @@ private class CampusCapture(
         active?.loadUrl(next.url)
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun probeSession() {
+        stage = BrowserStage.Probing
+        busy("正在检查数字徐医会话…")
+        active?.let { web ->
+            web.settings.javaScriptEnabled = false
+            web.loadUrl(CaptureKind.Grades.url)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     private fun openPortal() {
         portalOpened = true
         desktopPortal = false
@@ -243,12 +283,17 @@ private class CampusCapture(
         stage = BrowserStage.Portal
         busy("正在打开数字徐医…")
         active?.let { web ->
+            web.settings.javaScriptEnabled = true
             web.settings.userAgentString = null
             web.loadUrl(portalUrl)
         }
     }
 
     private fun offerPortal() {
+        if (headless) {
+            fail("请在数字徐医手动打开教学管理平台")
+            return
+        }
         manualPortal = true
         interactive = true
         inProgress = false
@@ -284,6 +329,23 @@ private class CampusCapture(
         failure = reason
     }
 
+    private fun stopAtAuthentication(uri: Uri): Boolean {
+        val loginPage = uri.path.orEmpty().contains("login_slogin", ignoreCase = true)
+        if (!headless || uri.host != authHost && !(uri.host == academicHost && loginPage)) return false
+        stopForAuthentication()
+        return true
+    }
+
+    private fun stopForAuthentication() {
+        if (stage == BrowserStage.Idle || stage == BrowserStage.Failed) return
+        stage = BrowserStage.Failed
+        queue.drop(position).forEach { steps[it] = SyncStep.Skipped }
+        inProgress = false
+        needsAuth = true
+        sessionVerified = false
+        active?.stopLoading()
+    }
+
     private fun finish() {
         stage = BrowserStage.Review
         inProgress = false
@@ -292,9 +354,10 @@ private class CampusCapture(
     }
 
     private fun install(web: WebView) {
-        val parent = checkNotNull(frame)
-        parent.removeAllViews()
-        parent.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame?.let { parent ->
+            parent.removeAllViews()
+            parent.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
         active = web
     }
 
@@ -309,6 +372,7 @@ private class CampusCapture(
             useWideViewPort = true
             loadWithOverviewMode = true
             javaScriptCanOpenWindowsAutomatically = true
+            if (headless) blockNetworkImage = true
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -322,6 +386,7 @@ private class CampusCapture(
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
+                if (view != active || stage == BrowserStage.Failed || stopAtAuthentication(request.url)) return true
                 if (stage == BrowserStage.Portal && request.url.toString() == "about:blank") return false
                 val host = request.url.host.orEmpty()
                 val allowedHost = host == academicHost || host.endsWith(".xzhmu.edu.cn")
@@ -337,8 +402,9 @@ private class CampusCapture(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (view != active) return
-                if (stage == BrowserStage.Portal && Uri.parse(url).host == authHost) {
+                val uri = Uri.parse(url)
+                if (view != active || stopAtAuthentication(uri)) return
+                if (stage == BrowserStage.Portal && uri.host == authHost) {
                     interactive = true
                     inProgress = false
                     status = "登录数字徐医"
@@ -350,7 +416,7 @@ private class CampusCapture(
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (view == active && request.isForMainFrame && stage in listOf(BrowserStage.Portal, BrowserStage.Fetching)) {
+                if (view == active && request.isForMainFrame && stage in listOf(BrowserStage.Portal, BrowserStage.Fetching, BrowserStage.Probing)) {
                     fail("无法连接学校服务，请检查网络后重试")
                 }
             }
@@ -362,12 +428,17 @@ private class CampusCapture(
                     else skip("学校暂时无法提供${current?.label.orEmpty()}")
                 } else if (stage == BrowserStage.Portal) {
                     fail("学校登录服务暂时不可用")
+                } else if (stage == BrowserStage.Probing) {
+                    if (!portalOpened && error.statusCode in listOf(401, 403)) openPortal()
+                    else if (error.statusCode == 401) stopForAuthentication()
+                    else fail("教务系统暂时无法检查会话")
                 }
             }
         }
     }
 
     private fun pageFinished(view: WebView, uri: Uri) {
+        if (stopAtAuthentication(uri)) return
         val host = uri.host
         val path = uri.path.orEmpty()
         val target = current
@@ -379,7 +450,7 @@ private class CampusCapture(
                     inProgress = false
                 }
                 host == portalHost && (path == "/" || path == "/index.html") -> {
-                    CookieManager.getInstance().flush()
+                    if (!headless) CookieManager.getInstance().flush()
                     if (!desktopPortal) {
                         desktopPortal = true
                         busy("正在连接教学管理平台…")
@@ -393,12 +464,25 @@ private class CampusCapture(
                     }
                 }
                 host == academicHost && (path.contains("login_slogin") || path == "/") -> {
-                    fail("教学管理平台需要重新登录")
+                    if (headless) stopForAuthentication() else fail("教学管理平台需要重新登录")
                 }
                 host == academicHost -> {
-                    CookieManager.getInstance().flush()
-                    fetch()
+                    if (!headless) CookieManager.getInstance().flush()
+                    if (purpose == CapturePurpose.SessionKeepAlive) probeSession() else fetch()
                 }
+            }
+            return
+        }
+        if (stage == BrowserStage.Probing) {
+            when {
+                host == portalHost && !portalOpened -> openPortal()
+                host == academicHost && path == CaptureKind.Grades.path -> {
+                    sessionVerified = true
+                    inProgress = false
+                    stage = BrowserStage.Review
+                    sessionCheckFinished = true
+                }
+                else -> fail("教务系统暂时无法检查会话")
             }
             return
         }
@@ -438,9 +522,13 @@ private class CampusCapture(
             val reply = JSONObject(message)
             when (reply.text("status")) {
                 "action" -> {
-                    status = reply.text("message")
-                    interactive = true
-                    inProgress = false
+                    if (headless) {
+                        skip(if (target == CaptureKind.Plan) "教学计划需要手动选择" else "请在前台完成这项操作")
+                    } else {
+                        status = reply.text("message")
+                        interactive = true
+                        inProgress = false
+                    }
                 }
                 "progress" -> busy("正在同步${target.label}…")
                 "error" -> skip("学校暂未返回完整数据")
@@ -486,6 +574,10 @@ private class CampusCapture(
     }
 
     private fun complete(kind: CaptureKind) {
+        if (!sessionVerified) {
+            if (!headless) CookieManager.getInstance().flush()
+            sessionVerified = true
+        }
         steps[kind] = SyncStep.Complete
         position++
         fetch()
@@ -493,7 +585,7 @@ private class CampusCapture(
 }
 
 @Composable
-internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> Unit) {
+internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> Unit, startWithPortal: Boolean = false) {
     val context = LocalContext.current
     val data = model.data ?: return
     val controller = remember(kind) {
@@ -507,6 +599,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     var weeks by remember { mutableStateOf(1) }
     var configure by remember { mutableStateOf(false) }
     var showChanges by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
     val result = controller.result
     val failure = controller.failure
     val busy = LocalBusy.current
@@ -521,7 +614,12 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
         { file.launch(arrayOf("text/html", "text/plain", "application/octet-stream")) }
     } else null
     DisposableEffect(controller) {
-        onDispose { controller.close() }
+        model.enterForegroundCapture()
+        ready = true
+        onDispose {
+            controller.close()
+            model.leaveForegroundCapture()
+        }
     }
     LaunchedEffect(controller.progressId, controller.inProgress) {
         if (controller.inProgress) {
@@ -546,6 +644,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
         }
     }
 
+    if (!ready) return
     val title = when {
         showChanges -> "课表差异"
         kind != null -> "同步${kind.label}"
@@ -565,7 +664,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
             }
             Box(Modifier.weight(1f)) {
                 AndroidView(
-                    factory = { controller.createView() },
+                    factory = { controller.createView(startWithPortal) },
                     modifier = Modifier.fillMaxSize(),
                     update = { view ->
                         view.importantForAccessibility = if (controller.interactive) {
@@ -591,6 +690,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                                                 model.selectedTerm = review.capture.term
                                                 model.selectedWeek = null
                                             }
+                                            model.recordManualCapture(result, controller.sessionVerified && result.gradeSource != "file", controller.issues.toList())
                                             model.message("同步数据已保存")
                                             back()
                                         }
@@ -609,6 +709,46 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     if (configure && review != null) {
         TermSettingsDialog(date, weeks, review.capture.sessions.lastWeek(), { configure = false }) { monday, count ->
             date = monday
+            weeks = count
+            configure = false
+        }
+    }
+}
+
+@Composable
+internal fun PendingCaptureReviewScreen(model: ToolkitModel, open: (Destination) -> Unit, back: () -> Unit) {
+    val pending = remember { model.pendingSync }
+    if (pending == null) {
+        ToolkitScreen("核对同步结果", back) { padding -> Content(padding) { item { Text("暂无待核对的更新") } } }
+        return
+    }
+    val review = pending.timetableReview
+    var monday by remember { mutableStateOf(review?.term?.monday) }
+    var weeks by remember { mutableStateOf(maxOf(review?.term?.weeks ?: 1, review?.capture?.sessions.orEmpty().lastWeek())) }
+    var configure by remember { mutableStateOf(false) }
+    var showChanges by remember { mutableStateOf(false) }
+    val leave: () -> Unit = if (showChanges) ({ showChanges = false }) else back
+    BackHandler(showChanges && !LocalBusy.current, onBack = leave)
+    ToolkitScreen(if (showChanges) "课表差异" else "核对同步结果", leave) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            CaptureReviewContent(pending.batch, review, pending.issues, monday, showChanges,
+                { showChanges = true }, { configure = true }, { open(Destination.Sync) }, { open(Destination.SyncLogin) }) {
+                if (review != null && monday == null) configure = true
+                else model.update({ savePendingSync(pending, monday, weeks) }) {
+                    if (review != null) {
+                        model.selectedTerm = review.capture.term
+                        model.selectedWeek = null
+                    }
+                    model.finishPendingSync(pending)
+                    model.message("同步更新已保存")
+                    back()
+                }
+            }
+        }
+    }
+    if (configure && review != null) {
+        TermSettingsDialog(monday, weeks, review.capture.sessions.lastWeek(), { configure = false }) { date, count ->
+            monday = date
             weeks = count
             configure = false
         }

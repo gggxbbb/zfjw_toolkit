@@ -43,6 +43,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -52,7 +54,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +69,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val model: ToolkitModel = viewModel()
+            val loaded = model.data != null
+            LaunchedEffect(model, loaded) {
+                if (loaded) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    model.checkBackgroundOnForeground()
+                    awaitCancellation()
+                }
+            }
             ToolkitTheme(dynamicColor = model.data?.dynamicColorEnabled ?: true) {
                 ToolkitApp(model)
             }
@@ -88,11 +100,15 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     var academicTargetTab by mutableStateOf(false)
     var backgroundSync by mutableStateOf(BackgroundSyncState())
         private set
+    var pendingSync by mutableStateOf<PendingSyncReview?>(null)
+        private set
     private val startupSyncScheduler = StartupSyncScheduler()
+    private var headless: HeadlessCapture? = null
+    private var backgroundJob: Job? = null
+    private var foregroundCaptures = 0
 
-    fun planStartupSync(): StartupSyncDecision {
+    private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
         val settings = data?.syncPreferences ?: return StartupSyncDecision.NothingDue
-        val environment = SyncEnvironment.read(getApplication())
         return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, SystemClock.elapsedRealtime()).also {
             backgroundSync = when (it) {
                 StartupSyncDecision.NoCookie -> backgroundSync.copy(status = SyncIndicatorStatus.Idle, session = SessionHealth.NotSignedIn)
@@ -100,6 +116,121 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                 else -> backgroundSync
             }
         }
+    }
+
+    suspend fun checkBackgroundOnForeground() {
+        if (!canStartBackgroundSync()) return
+        val environment = withContext(Dispatchers.IO) { SyncEnvironment.read(getApplication()) }
+        if (!canStartBackgroundSync()) return
+        val purpose = when (planStartupSync(environment)) {
+            StartupSyncDecision.DataSync -> CapturePurpose.DataSync
+            StartupSyncDecision.SessionKeepAlive -> CapturePurpose.SessionKeepAlive
+            else -> return
+        }
+        val capturing = purpose == CapturePurpose.DataSync
+        val previousModules = backgroundSync.modules
+        backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
+            issues = emptyList(), modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
+        val runner = HeadlessCapture(getApplication(), purpose)
+        headless = runner
+        backgroundJob = viewModelScope.launch {
+            try {
+                val outcome = runner.run { progress ->
+                    if (capturing) backgroundSync = backgroundSync.copy(modules = progress.map { module ->
+                        module.copy(checkedAt = previousModules.firstOrNull { it.kind == module.kind }?.checkedAt)
+                    })
+                }
+                val now = Instant.now().epochSecond
+                val compared = if (!outcome.needsAuth) outcome.batch?.let { batch ->
+                    withContext(Dispatchers.IO) { store.inspectSilentCapture(batch, now, outcome.issues) }
+                } else null
+                pendingSync = compared?.pending
+                val status = when {
+                    outcome.needsAuth -> SyncIndicatorStatus.NeedsAuth
+                    pendingSync != null -> SyncIndicatorStatus.PendingReview
+                    outcome.issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
+                    capturing -> SyncIndicatorStatus.UpToDate
+                    else -> SyncIndicatorStatus.Idle
+                }
+                backgroundSync = backgroundSync.copy(
+                    status = status,
+                    session = when {
+                        outcome.needsAuth -> SessionHealth.Expired
+                        outcome.sessionVerified -> SessionHealth.Valid
+                        else -> backgroundSync.session
+                    },
+                    sessionCheckedAt = if (outcome.sessionVerified || outcome.needsAuth) now else backgroundSync.sessionCheckedAt,
+                    lastSuccessAt = if (status == SyncIndicatorStatus.UpToDate) now else backgroundSync.lastSuccessAt,
+                    modules = if (capturing) backgroundSync.modules.map { module ->
+                        val summary = compared?.summaries?.get(module.kind)
+                        if (summary == null) module else module.copy(checkedAt = now, summary = summary)
+                    } else previousModules,
+                    issues = outcome.issues,
+                )
+                if (status == SyncIndicatorStatus.UpToDate) {
+                    delay(2_000)
+                    if (backgroundSync.status == status) backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.Idle)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("Toolkit", "静默同步失败", error)
+                backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = listOf("静默同步失败，请重试"))
+            } finally {
+                if (headless === runner) headless = null
+            }
+        }
+    }
+
+    private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true && pendingSync == null
+
+    fun cancelBackgroundSync() {
+        backgroundJob?.cancel()
+        backgroundJob = null
+        headless?.close()
+        headless = null
+        if (backgroundSync.status in listOf(SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession, SyncIndicatorStatus.UpToDate)) {
+            backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.Idle,
+                modules = backgroundSync.modules.map { if (it.status == SyncStep.Active) it.copy(status = SyncStep.Pending) else it })
+        }
+    }
+
+    fun enterForegroundCapture() {
+        cancelBackgroundSync()
+        foregroundCaptures++
+    }
+
+    fun leaveForegroundCapture() {
+        foregroundCaptures--
+    }
+
+    fun recordManualCapture(batch: CaptureBatch, verified: Boolean, issues: List<String>) {
+        if (!verified) return
+        val now = Instant.now().epochSecond
+        if (CaptureKind.entries.all(batch::contains)) pendingSync = null
+        backgroundSync = backgroundSync.copy(
+            status = when {
+                pendingSync != null -> SyncIndicatorStatus.PendingReview
+                issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
+                else -> SyncIndicatorStatus.Idle
+            },
+            session = SessionHealth.Valid,
+            sessionCheckedAt = now,
+            lastSuccessAt = now,
+            modules = backgroundSync.modules.map { module ->
+                if (batch.contains(module.kind)) module.copy(status = SyncStep.Complete, checkedAt = now, summary = "已同步") else module
+            },
+            issues = issues,
+        )
+    }
+
+    fun finishPendingSync(review: PendingSyncReview) {
+        pendingSync = null
+        backgroundSync = backgroundSync.copy(
+            status = if (review.issues.isEmpty()) SyncIndicatorStatus.Idle else SyncIndicatorStatus.PartialOrFailed,
+            lastSuccessAt = Instant.now().epochSecond,
+            modules = backgroundSync.modules.map { if (review.batch.contains(it.kind)) it.copy(summary = "已保存") else it },
+        )
     }
 
     init {
@@ -144,6 +275,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     }
 
     override fun onCleared() {
+        headless?.close()
         database.close()
     }
 }
@@ -163,6 +295,8 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     CaptureTimetable("采集课表"),
     CaptureExams("同步考表"),
     Sync("同步教务数据"),
+    SyncLogin("登录数字徐医"),
+    SyncReview("核对同步结果"),
 }
 
 internal val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error("缺少消息提示组件") }
@@ -185,7 +319,11 @@ private fun ToolkitApp(model: ToolkitModel) {
             launchSingleTop = true
         }
     }
-    val open: (Destination) -> Unit = { destination -> nav.navigate(destination.name) { launchSingleTop = true } }
+    val open: (Destination) -> Unit = { destination ->
+        if (destination in listOf(Destination.CaptureGrades, Destination.CapturePlan, Destination.CaptureTimetable,
+                Destination.CaptureExams, Destination.Sync, Destination.SyncLogin)) model.cancelBackgroundSync()
+        nav.navigate(destination.name) { launchSingleTop = true }
+    }
     val openFromHome: (Destination) -> Unit = { destination ->
         when (destination) {
             Destination.Timetable, Destination.Exams -> {
@@ -259,6 +397,8 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.CaptureTimetable.name) { CaptureScreen(CaptureKind.Timetable, model, back) }
                         composable(Destination.CaptureExams.name) { CaptureScreen(CaptureKind.Exams, model, back) }
                         composable(Destination.Sync.name) { CaptureScreen(null, model, back) }
+                        composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
+                        composable(Destination.SyncReview.name) { PendingCaptureReviewScreen(model, open, back) }
                     }
                     BackHandler(enabled = model.busy) {}
                 }
