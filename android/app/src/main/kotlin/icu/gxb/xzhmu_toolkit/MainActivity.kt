@@ -13,15 +13,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.SnackbarHostState
@@ -51,8 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -363,6 +362,8 @@ private fun ToolkitApp(model: ToolkitModel) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 840.dp
                 val root = data != null && route in tabRoutes
+                val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val gestureArea = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
                 val settings: @Composable () -> Unit = {
                     IconButton(onClick = { open(Destination.Settings) }, enabled = !model.busy) {
                         Icon(Icons.Rounded.Settings, "设置")
@@ -375,7 +376,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                             settings()
                         }
                     }
-                    CompositionLocalProvider(LocalDockSpacing provides if (wide) 0.dp else 76.dp,
+                    CompositionLocalProvider(LocalDockSpacing provides if (wide || keyboardVisible) 0.dp else 76.dp + gestureArea,
                         LocalRootActions provides actions, content = content)
                 }
                 Row(Modifier.fillMaxSize()) {
@@ -437,10 +438,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                     }
                     }
                 }
-                if (root && !wide) {
-                    val surface = MaterialTheme.colorScheme.surface
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(94.dp)
-                        .background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.2f to surface, 1f to surface)))
+                if (root && !wide && !keyboardVisible) {
                     FloatingNavPill(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) {
                         for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
                             openTab(destination)

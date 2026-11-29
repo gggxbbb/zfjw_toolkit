@@ -100,6 +100,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
         }.filter { it.date in today..today.plusDays(7) }.sortedBy(CampusClass::starts)
     }
     val nextClass = upcomingClasses.firstOrNull { it.ends > now }
+    val courseColors = remember(recent) { courseColorOrder(recent.firstOrNull()?.sessions.orEmpty()) }
     val nextExam = data.exams.flatMap(ExamSchedule::exams).filter { it.end?.let { end -> end > now } == true }
         .minByOrNull { checkNotNull(it.start) }
     val priorityExam = nextExam?.start?.let { it <= now.plusHours(48) } == true
@@ -120,7 +121,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     val focus: @Composable () -> Unit = {
         nextClass?.let { UpcomingClassCard(it, now) { course = it.session } }
         if (remainingToday.isNotEmpty()) {
-            TodayTimeline(remainingToday, { open(Destination.Timetable) }) { course = it }
+            TodayTimeline(remainingToday, courseColors, { open(Destination.Timetable) }) { course = it }
         }
         if (nextClass == null && term != null) {
             ToolkitCard {
@@ -199,7 +200,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
             }
         }
     }
-    course?.let { SessionDetails(it) { course = null } }
+    course?.let { SessionDetails(it, colorIndex = courseColors[it.name] ?: 0) { course = null } }
 }
 
 @Composable
@@ -234,7 +235,7 @@ private fun UpcomingClassCard(item: CampusClass, now: LocalDateTime, open: () ->
 }
 
 @Composable
-private fun TodayTimeline(items: List<CampusClass>, open: () -> Unit, details: (ClassSession) -> Unit) {
+private fun TodayTimeline(items: List<CampusClass>, courseColors: Map<String, Int>, open: () -> Unit, details: (ClassSession) -> Unit) {
     ToolkitCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("今日剩余课次", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -242,12 +243,12 @@ private fun TodayTimeline(items: List<CampusClass>, open: () -> Unit, details: (
         }
         for (item in items) {
             val session = item.session
-            val colors = TimetablePalette.colors(session.name)
+            val colors = TimetablePalette.colors(courseColors[session.name] ?: 0)
             Surface(onClick = { details(session) }, shape = MaterialTheme.shapes.small) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.size(9.dp).background(colors.content, CircleShape))
-                        Box(Modifier.height(36.dp).width(3.dp).background(colors.container, CircleShape))
+                        Box(Modifier.size(9.dp).background(colors.container, CircleShape))
+                        Box(Modifier.height(36.dp).width(3.dp).background(colors.container.copy(alpha = 0.32f), CircleShape))
                     }
                     Column {
                         Text(session.timeText, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))

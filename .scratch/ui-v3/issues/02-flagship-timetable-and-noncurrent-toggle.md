@@ -28,8 +28,13 @@
 
 ## 验收清单
 
-- [ ] `showNonCurrentWeekCoursesFlag` 已注册进 `preferenceLabels`，Room Schema 无变化（`git diff --exit-code -- android/app/schemas` 通过），`ToolkitDatabaseTest` 验证通过。
-- [ ] 12 门以内不同课程在周课表内 0 撞色，块内文字无硬框线且 2 节及以上完整展示地点与教师名，调课使用轻量化 `[调]` 内联微标。
-- [ ] 1080×2400 手机竖屏下无需上下/左右滚动即可完整看到周一至周日第 1–12 节与底部悬浮胶囊无重叠遮挡，顶栏长学期名称不再被截断。
-- [ ] 开启「显示非本周课程」后空闲槽位正确呈现 `[非本周]` 课程且不覆盖本周正常课次；考试周内对应槽位正确显示嵌入考试块。
-- [ ] `./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest` 与 `HomeAndTimetableTest` 在模拟器通过。
+- [x] `showNonCurrentWeekCoursesFlag` 已注册进 `preferenceLabels`，Room Schema 无变化（`git diff --exit-code -- android/app/schemas` 通过），`ToolkitDatabaseTest` 验证通过。
+- [x] 12 门以内不同课程在周课表内 0 撞色，块内文字无硬框线且 2 节及以上完整展示地点与教师名，调课使用轻量化 `[调]` 内联微标。
+- [x] 1080×2400 手机竖屏下无需上下/左右滚动即可完整看到周一至周日第 1–12 节与底部悬浮胶囊无重叠遮挡，顶栏长学期名称不再被截断。
+- [x] 开启「显示非本周课程」后空闲槽位正确呈现 `[非本周]` 课程且不覆盖本周正常课次；考试周内对应槽位正确显示嵌入考试块。
+- [x] `./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest` 与 `HomeAndTimetableTest` 在模拟器通过。
+
+## Comments
+
+- 修改周课表、配色、考试时间映射与周次抽屉。非本周课次按实际开课周次归并，考试与课次共用冲突位置计算。底部胶囊采用透明覆盖，页面延伸至系统手势区，列表末尾保留操作空间。
+- `gradlew.bat testDebugUnitTest assembleDebug assembleDebugAndroidTest` 通过，新增 2 项周课表单元测试。`emulator-5554` 的课表与真实数据库测试通过，成绩筛选复验通过。窄屏检查确认第 1–12 节完整可见，开关支持旧版备份导入及当前备份往返。Room 定义无差异。

@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 internal val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -74,6 +75,46 @@ internal val sessionOrder = compareBy(ClassSession::week, ClassSession::day, Cla
     ClassSession::end, ClassSession::semanticKey)
 internal fun List<ClassSession>.fingerprint() = map(ClassSession::semanticKey).sorted()
 internal fun List<ClassSession>.lastWeek() = maxOfOrNull(ClassSession::week) ?: 1
+
+internal fun courseColorOrder(sessions: List<ClassSession>): Map<String, Int> =
+    sessions.map(ClassSession::name).toSortedSet().withIndex().associate { it.value to it.index }
+
+internal data class ExamSlot(val exam: Exam, val day: Int, val start: Int, val end: Int)
+internal data class OtherWeekCourse(val session: ClassSession, val weeks: List<Int>)
+
+internal fun examSlots(term: TimetableTerm, week: Int, exams: List<Exam>): List<ExamSlot> {
+    val firstDay = term.dateFor(week, 1)
+    val periods = 1..13
+    return exams.distinctBy { listOf(it.code, it.name, it.time) }.mapNotNull { exam ->
+        val start = exam.start ?: return@mapNotNull null
+        val end = exam.end?.takeIf { it > start } ?: return@mapNotNull null
+        val day = ChronoUnit.DAYS.between(firstDay, start.toLocalDate()).toInt() + 1
+        if (day !in 1..7) return@mapNotNull null
+        val startMinute = start.hour * 60 + start.minute
+        val endMinute = if (end.toLocalDate() > start.toLocalDate()) 1440 else end.hour * 60 + end.minute
+        val occupied = periods.filter { periodMinute(it) < endMinute && periodMinute(it, true) > startMinute }
+        val first = occupied.firstOrNull() ?: periods.minBy {
+            abs((periodMinute(it) + periodMinute(it, true)) - (startMinute + endMinute))
+        }
+        ExamSlot(exam, day, first, occupied.lastOrNull() ?: first)
+    }
+}
+
+internal fun otherWeekCourses(week: Int, sessions: List<ClassSession>, exams: List<ExamSlot>): List<OtherWeekCourse> {
+    val active = sessions.filter { it.week == week }
+    val shown = mutableListOf<OtherWeekCourse>()
+    fun ClassSession.overlaps(day: Int, start: Int, end: Int) = this.day == day && this.start <= end && this.end >= start
+    val candidates = sessions.groupBy { it.copy(week = 0).semanticKey }.values.filter { rows -> rows.none { it.week == week } }
+        .map { rows -> OtherWeekCourse(rows.minBy { abs(it.week - week) }, rows.map(ClassSession::week).distinct().sorted()) }
+        .sortedWith(compareBy({ abs(it.session.week - week) }, { it.session.day }, { it.session.start }, { it.session.name }))
+    for (candidate in candidates) {
+        val (row) = candidate
+        if (active.any { row.overlaps(it.day, it.start, it.end) } || exams.any { row.overlaps(it.day, it.start, it.end) } ||
+            shown.any { row.overlaps(it.session.day, it.session.start, it.session.end) }) continue
+        shown += candidate
+    }
+    return shown
+}
 
 internal data class TimetableCapture(val term: String, val label: String, val sessions: List<ClassSession>)
 internal data class TimetableVersion(val id: String, val capturedAt: Long, val sessions: List<ClassSession>)

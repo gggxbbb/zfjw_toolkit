@@ -1,0 +1,30 @@
+package icu.gxb.xzhmu_toolkit
+
+import java.time.LocalDate
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class TimetableLayoutTest {
+    @Test
+    fun keepsCourseColorsInOrderAcrossWeeks() {
+        val courses = (1..12).reversed().map { ClassSession("课程%02d".format(it), it, 1, 1, 2) }
+        val order = courseColorOrder(courses + courses.first().copy(week = 2))
+        assertEquals((0..11).toList(), order.values.toList())
+        assertEquals(0, order["课程01"])
+        assertEquals(order, courseColorOrder(courses.reversed()))
+    }
+
+    @Test
+    fun mapsEveningExamAndOnlyUsesFreeSlotsForOtherWeeks() {
+        val term = TimetableTerm("2026-1", "第一学期", LocalDate.of(2026, 8, 31), 16, 0L)
+        val exam = Exam("A", "医学考试", "2026-09-02 (18:30-20:30)", "", "", "", "", "")
+        val exams = examSlots(term, 1, listOf(exam, exam))
+        assertEquals(listOf(ExamSlot(exam, 3, 11, 12)), exams)
+        assertEquals(emptyList<ExamSlot>(), examSlots(term, 2, listOf(exam)))
+        val ongoing = ClassSession("解剖学", 1, 1, 2, 3)
+        val free = ClassSession("病理学", 3, 2, 2, 3)
+        val rows = listOf(ongoing, ongoing.copy(week = 2), free, free.copy(week = 4),
+            ClassSession("生理学", 2, 1, 3, 4), ClassSession("组织学", 2, 3, 12, 13))
+        assertEquals(listOf(OtherWeekCourse(free, listOf(3, 4))), otherWeekCourses(1, rows, exams))
+    }
+}

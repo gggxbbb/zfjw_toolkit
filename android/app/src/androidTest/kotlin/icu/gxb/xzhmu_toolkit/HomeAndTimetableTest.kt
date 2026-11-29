@@ -1,9 +1,10 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -13,24 +14,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -57,24 +54,34 @@ class HomeAndTimetableTest {
                     focus.copy(week = if (day == 7) 3 else 2, day = day % 7 + 1, start = 4, end = 5),
                 )
                 val conflict = ClassSession("医学统计学", 3, 1, 1, 2)
-                val practice = ClassSession("医学实践", 3, 1, 1, 2, adjusted = true)
+                val practice = ClassSession("医学实践", 3, 1, 1, 2, location = "西校区实验楼", teacher = "张老师", adjusted = true)
                 val weekend = ClassSession("组织学", 4, 6, 1, 2)
+                val other = ClassSession("病理学", 4, 2, 3, 4, location = "实验教学楼", teacher = "李老师")
+                val stable = listOf(other, other.copy(week = 5), other.copy(week = 6),
+                    ClassSession("内科学", 3, 2, 1, 2, TeachingType.values[0], "陈老师", "西区教学楼"),
+                    ClassSession("生理学", 3, 3, 4, 5, TeachingType.values[1], "赵老师", "医学实验楼"),
+                    ClassSession("免疫学", 3, 4, 6, 7, TeachingType.values[0], "孙老师", "主校区三教"),
+                    ClassSession("医学影像学", 3, 5, 3, 4, TeachingType.values[3], "周老师", "临床教学楼")) + nextDay
                 val term = "2026-1"
                 val termLabel = "2026–2027 学年临床医学专业本科生教学安排第一学期"
                 val stamp = Instant.now().epochSecond
-                val examTime = now.plusHours(72).format(DateTimeFormatter.ofPattern("yyyy-MM-dd (HH:mm"))
-                val examEnd = now.plusHours(73).format(DateTimeFormatter.ofPattern("HH:mm)"))
+                val nextExamDate = now.toLocalDate().plusDays(3)
+                val gridExamDate = monday.plusDays(16)
+                val nextExam = Exam("MED01", "医学考试", "$nextExamDate (19:00-20:30)", "教学楼", "主校区", "期末考试", "携带学生证", "闭卷")
+                val exams = if (nextExamDate == gridExamDate) listOf(nextExam) else
+                    listOf(nextExam, nextExam.copy(code = "MED02", name = "医学综合考试", time = "$gridExamDate (19:00-20:30)"))
+                val gridExam = exams.last()
                 runBlocking {
+                    store.setSetting(dynamicColorFlag, InstrumentationRegistry.getArguments().getString("reviewBrandColor") != "true")
+                    store.setSetting(showNonCurrentWeekCoursesFlag, false)
                     database.dao().putTerms(listOf(StoredTerm(term, termLabel, monday.toEpochDay(), 8, stamp)))
                     database.dao().insertVersions(listOf(
                         StoredTimetable("test-old", term, stamp - 60, listOf(focus.copy(location = "实验楼"), later,
-                            ClassSession("医学导论", 3, 3, 3, 4)) + nextDay),
-                        StoredTimetable("test-current", term, stamp, listOf(focus, later, conflict, practice, weekend) + nextDay),
+                            ClassSession("医学导论", 3, 3, 3, 4)) + stable),
+                        StoredTimetable("test-current", term, stamp, listOf(focus, later, conflict, practice, weekend) + stable),
                     ))
                     store.saveGrades("manual", listOf(CourseRecord(kch = "MED01", kcmc = "解剖学", xf = "4", cj = "85", sfxwkc = "1")))
-                    store.saveExams(ExamCapture(term, termLabel, listOf(
-                        Exam("MED01", "医学考试", "$examTime-$examEnd", "教学楼", "主校区", "期末考试", "", ""),
-                    )))
+                    store.saveExams(ExamCapture(term, termLabel, exams))
                 }
                 compose.runOnUiThread {
                     ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh()
@@ -108,41 +115,51 @@ class HomeAndTimetableTest {
                 compose.onNodeWithText("总 GPA").performScrollTo().assertIsDisplayed()
                 captureReviewScreen("home-gpa")
                 compose.onNodeWithContentDescription("课表").performClick()
-                waitFor("节次")
-                val titleLayout = mutableListOf<TextLayoutResult>()
-                compose.onNodeWithText(termLabel).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-                    it(titleLayout)
-                }
-                assertEquals(TextOverflow.MiddleEllipsis, titleLayout.single().layoutInput.overflow)
-                assertEquals(1, titleLayout.single().lineCount)
-                assertEquals(width < 840, titleLayout.single().isLineEllipsized(0))
+                waitFor("08:00")
+                compose.onNodeWithText("2026秋", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("08:00").assertIsDisplayed()
-                val currentWeek = compose.onNodeWithText("本周", useUnmergedTree = true).getUnclippedBoundsInRoot()
-                compose.onNodeWithContentDescription("选择教学周").performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
                 compose.onNodeWithText("第 3 周").performClick()
-                val returnWeek = compose.onNodeWithText("回本周", useUnmergedTree = true).getUnclippedBoundsInRoot()
-                assertEquals((currentWeek.top.value + currentWeek.bottom.value) / 2,
-                    (returnWeek.top.value + returnWeek.bottom.value) / 2, 1f)
-                assertEquals((currentWeek.bottom - currentWeek.top).value, (returnWeek.bottom - returnWeek.top).value, 1f)
+                compose.onNodeWithContentDescription("回本周").assertIsDisplayed()
                 compose.onNodeWithContentDescription("当前 5 天视图，切换为 7 天视图").assertIsDisplayed().performClick()
-                compose.onNode(hasText("周六") and hasAnyAncestor(hasTestTag("第 3 周课表"))).assertIsDisplayed()
-                captureReviewScreen("polish-week-seven")
-                compose.onNodeWithContentDescription("更多课表操作").performClick()
-                compose.onNodeWithText("按本周课次选择列数").performClick()
-                val firstOverlap = listOf(conflict, practice).minWith(sessionOrder)
+                compose.onNode(hasText("六") and hasAnyAncestor(hasTestTag("第 3 周课表"))).assertIsDisplayed()
+                val page = hasAnyAncestor(hasTestTag("第 3 周课表"))
+                for (period in 1..12) compose.onNode(
+                    page and hasContentDescription("第 $period 节，${periodTime(period)} 至 ${periodTime(period, true)}")).assertIsDisplayed()
+                if (width < 840) {
+                    val lastPeriod = compose.onNode(page and hasContentDescription("第 12 节，19:50 至 20:30")).getUnclippedBoundsInRoot()
+                    val dock = compose.onNodeWithTag("悬浮导航").getUnclippedBoundsInRoot()
+                    assertTrue(lastPeriod.bottom < dock.top)
+                }
+                compose.onNodeWithText("午休").assertDoesNotExist()
+                compose.onNodeWithContentDescription("选择教学周，当前第 3 周").performClick()
+                val switch = compose.onNodeWithContentDescription("显示非本周课程")
+                switch.performClick().assertIsOn()
+                compose.waitForIdle()
+                captureReviewScreen("v3-week-picker")
+                compose.onNodeWithContentDescription("关闭选择教学周").performClick()
+                compose.onNodeWithContentDescription("非本周，病理学，第 4–6 周").performClick()
+                compose.onNodeWithText("实际开课周次").assertIsDisplayed()
+                compose.onNodeWithText("第 4–6 周").assertIsDisplayed()
+                compose.onNodeWithContentDescription("关闭病理学").performClick()
+                compose.onNodeWithContentDescription("查看${gridExam.name}考试详情").performClick()
+                compose.onNodeWithText("携带学生证").assertIsDisplayed()
+                compose.onNodeWithContentDescription("查看完整考表").performClick()
+                compose.onNodeWithContentDescription("返回").performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 3 周").assertIsDisplayed()
+                captureReviewScreen("v3-week-seven")
+                val firstOverlap = practice
                 compose.onNodeWithContentDescription("${firstOverlap.name}，${firstOverlap.whenText}，平台调课，2 个课次时间冲突").performClick()
                 val sheet = if (width >= 840) firstOverlap.name else "时间冲突课次"
                 compose.onNodeWithContentDescription("关闭$sheet").assertIsDisplayed().performClick()
                 compose.onNodeWithTag("周课表").performTouchInput { swipeLeft() }
-                compose.onNodeWithText("第 4 周").assertIsDisplayed()
-                compose.onNode(hasText("周六") and hasAnyAncestor(hasTestTag("第 4 周课表"))).assertIsDisplayed()
-                compose.onNodeWithContentDescription("更多课表操作").performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 4 周").assertIsDisplayed().performClick()
                 compose.onNodeWithText("学期设置").performClick()
                 compose.onNodeWithText(monday.toString()).performClick()
                 compose.onNodeWithText("选择日期").assertIsDisplayed()
                 compose.onNodeWithContentDescription("关闭选择第一周的周一").performClick()
-                compose.onNodeWithContentDescription("更多课表操作").performClick()
-                compose.onNodeWithText("历史快照").performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 4 周").performClick()
+                compose.onNodeWithText("历史快照与对比").performClick()
                 compose.onNodeWithText("当前课表").assertIsDisplayed()
                 compose.onNodeWithText("对比上一份快照").performClick()
                 compose.onNodeWithText("新增 3").assertIsDisplayed()

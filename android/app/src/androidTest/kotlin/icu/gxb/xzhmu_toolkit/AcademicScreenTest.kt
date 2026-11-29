@@ -14,7 +14,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -65,7 +69,7 @@ class AcademicScreenTest {
                 scroll("成绩内容", "搜索课程名称或编号")
                 compose.onNodeWithText("搜索课程名称或编号").performTextInput("MED02")
                 scroll("成绩内容", "不及格")
-                compose.onNodeWithText("不及格").performClick()
+                compose.onNodeWithText("不及格").performSemanticsAction(SemanticsActions.OnClick) { it() }.assertIsSelected()
                 scroll("成绩内容", "临床技能")
                 compose.onNodeWithText("临床技能").performClick()
                 compose.onNodeWithText("去数据管理编辑").assertIsDisplayed()
@@ -111,7 +115,14 @@ class AcademicScreenTest {
     }
 
     private fun scroll(tag: String, label: String) {
-        compose.onNodeWithTag(tag).performScrollToNode(hasText(label))
-        compose.onNodeWithText(label).performScrollTo()
+        val list = compose.onNodeWithTag(tag)
+        val item = compose.onNodeWithText(label)
+        list.performScrollToNode(hasText(label))
+        item.performScrollTo()
+        val bounds = item.fetchSemanticsNode().boundsInRoot
+        val dock = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("悬浮导航")).fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+        if (dock != null && bounds.bottom > dock.top) {
+            list.performTouchInput { swipeUp(startY = centerY, endY = centerY * 0.6f) }
+        }
     }
 }

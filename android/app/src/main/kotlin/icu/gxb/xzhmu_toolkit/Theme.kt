@@ -16,7 +16,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 
 internal val XzhmuLightColorScheme = lightColorScheme(
     primary = Color(0xFF1A45B5), onPrimary = Color(0xFFFFFFFF),
@@ -74,24 +73,20 @@ internal data class CourseColors(val container: Color, val content: Color)
 
 internal object TimetablePalette {
     private val light = listOf(
-        CourseColors(Color(0xFFE3ECFF), Color(0xFF173B7A)), CourseColors(Color(0xFFE1F3EA), Color(0xFF134E34)),
-        CourseColors(Color(0xFFFFF0DC), Color(0xFF6E4008)), CourseColors(Color(0xFFEFE5FF), Color(0xFF47277A)),
-        CourseColors(Color(0xFFFFE4E8), Color(0xFF7A2233)), CourseColors(Color(0xFFDCF4F6), Color(0xFF0E4D56)),
-        CourseColors(Color(0xFFE5E7FF), Color(0xFF29327A)), CourseColors(Color(0xFFECF3DC), Color(0xFF3B4D12)),
-        CourseColors(Color(0xFFF9E3F3), Color(0xFF6A2156)), CourseColors(Color(0xFFE6ECF2), Color(0xFF2D3B49)),
+        0xFFA43F59, 0xFF227461, 0xFF246B9E, 0xFF73519B,
+        0xFFA34A33, 0xFF826219, 0xFF475C7C, 0xFF176E75,
+        0xFF3957BC, 0xFF8E407E, 0xFF556C38, 0xFF825438,
     )
     private val dark = listOf(
-        CourseColors(Color(0xFF1E2E4D), Color(0xFFC4D7FF)), CourseColors(Color(0xFF1A382B), Color(0xFFB5E5CD)),
-        CourseColors(Color(0xFF412D14), Color(0xFFFAD09D)), CourseColors(Color(0xFF31224D), Color(0xFFDEC7FF)),
-        CourseColors(Color(0xFF492029), Color(0xFFFFBDC8)), CourseColors(Color(0xFF16383E), Color(0xFFADE4EA)),
-        CourseColors(Color(0xFF22274F), Color(0xFFC7CCFF)), CourseColors(Color(0xFF2B3719), Color(0xFFCDE0A3)),
-        CourseColors(Color(0xFF421E39), Color(0xFFF2BFE5)), CourseColors(Color(0xFF222A33), Color(0xFFC5D2DF)),
+        0xFF954057, 0xFF246B58, 0xFF2D638D, 0xFF67498E,
+        0xFF93472E, 0xFF795B23, 0xFF445875, 0xFF19646D,
+        0xFF4056A8, 0xFF823D72, 0xFF4E6236, 0xFF764E37,
     )
 
     @Composable
-    fun colors(course: String): CourseColors {
+    fun colors(index: Int): CourseColors {
         val palette = if (isSystemInDarkTheme()) dark else light
-        return palette[(abs(course.hashCode().toLong()) % palette.size).toInt()]
+        return CourseColors(Color(palette[index % palette.size]), Color.White)
     }
 }
 

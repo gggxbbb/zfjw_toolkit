@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,16 +98,16 @@ internal fun ToolkitScreen(
     back: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     titleBadge: (@Composable () -> Unit)? = null,
-    titleOverflow: TextOverflow = TextOverflow.Ellipsis,
+    titleContent: (@Composable () -> Unit)? = null,
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy = LocalBusy.current
     val rootActions = LocalRootActions.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
-    val heading: @Composable () -> Unit = {
+    val heading: @Composable () -> Unit = titleContent ?: {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = titleOverflow)
+            Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
             titleBadge?.invoke()
         }
     }
@@ -117,7 +119,9 @@ internal fun ToolkitScreen(
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = if (LocalDockSpacing.current > 0.dp) {
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        } else WindowInsets.safeDrawing,
         topBar = {
             Column {
                 TopAppBar(heading, navigationIcon = navigation, actions = {
@@ -142,12 +146,11 @@ internal fun Content(
     items: LazyListScope.() -> Unit,
 ) {
     val dockSpacing = LocalDockSpacing.current
-    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(bottom = dockSpacing),
-        contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = modifier.widthIn(max = maxWidth).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp,
-                bottom = (bottomSpacing - dockSpacing).coerceAtLeast(if (dockSpacing > 0.dp) 18.dp else 0.dp)),
+                bottom = maxOf(bottomSpacing, dockSpacing)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = items,
         )

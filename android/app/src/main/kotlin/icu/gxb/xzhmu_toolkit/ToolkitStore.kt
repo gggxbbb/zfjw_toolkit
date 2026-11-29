@@ -26,6 +26,7 @@ internal const val teachingPlanKey = "teaching_plan"
 internal const val recordOverridesKey = "record_overrides"
 internal const val planOverridesKey = "plan_overrides"
 internal const val dynamicColorFlag = "ui.dynamic_color"
+internal const val showNonCurrentWeekCoursesFlag = "timetable.show_non_current_week"
 internal const val autoSyncOnLaunchFlag = "sync.auto_on_launch"
 internal const val autoSyncIntervalHoursKey = "sync.auto_interval_hours"
 internal const val keepSessionAliveFlag = "sync.keep_session_alive"
@@ -42,6 +43,7 @@ internal enum class Goal(val key: String, val label: String, val default: Double
 internal val preferenceLabels = mapOf(
     teachingPlanKey to "教学计划", recordOverridesKey to "成绩修改", planOverridesKey to "教学计划修改",
     dynamicColorFlag to "系统动态配色",
+    showNonCurrentWeekCoursesFlag to "显示非本周课程",
     autoSyncOnLaunchFlag to "启动时自动静默同步", autoSyncIntervalHoursKey to "自动同步间隔",
     keepSessionAliveFlag to "启动时静默刷新登录态", backgroundSyncWifiOnlyFlag to "仅在 Wi-Fi 下后台联网",
     lastSilentSyncAtKey to "最近一次静默检查",
@@ -196,6 +198,7 @@ internal data class ToolkitData(
     val exams: List<ExamSchedule>,
     val dynamicColorEnabled: Boolean = true,
     val syncPreferences: SyncPreferences = SyncPreferences(),
+    val showNonCurrentWeekCourses: Boolean = false,
 ) {
     val grades = recordOverrides.applyTo(rawGrades)
     val stats = if (gradeHistory.isEmpty() && grades.isEmpty()) null else computeStats(grades)
@@ -223,6 +226,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
             },
             dao.terms().map(StoredTerm::toTerm), dao.examSchedules(),
             dynamicColorEnabled = settings.optBoolean(dynamicColorFlag, true),
+            showNonCurrentWeekCourses = settings.optBoolean(showNonCurrentWeekCoursesFlag, false),
             syncPreferences = SyncPreferences(
                 autoOnLaunch = settings.optBoolean(autoSyncOnLaunchFlag, false),
                 intervalHours = settings.optInt(autoSyncIntervalHoursKey, 12),

@@ -3,14 +3,14 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,8 +25,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.Description
@@ -34,20 +32,17 @@ import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -65,20 +60,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import java.time.DayOfWeek
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -100,9 +107,10 @@ internal fun TimetableScreen(
     var compared by rememberSaveable { mutableStateOf<String?>(null) }
     var chooseComparison by rememberSaveable { mutableStateOf(false) }
     var forcedDays by rememberSaveable { mutableStateOf<Int?>(null) }
-    var menu by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf<ClassSession?>(null) }
-    var conflict by remember { mutableStateOf(emptyList<ClassSession>()) }
+    var otherWeek by remember { mutableStateOf<OtherWeekCourse?>(null) }
+    var exam by remember { mutableStateOf<Exam?>(null) }
+    var conflict by remember { mutableStateOf(emptyList<WeekBlock>()) }
     var retry by remember { mutableIntStateOf(0) }
     val now by produceState(LocalDateTime.now(campusZone)) {
         while (true) {
@@ -126,10 +134,18 @@ internal fun TimetableScreen(
     }
     val list = versions?.getOrNull().orEmpty()
     val current = list.firstOrNull()
+    val allSessions = current?.sessions.orEmpty()
+    val exams = remember(data.exams) { data.exams.flatMap(ExamSchedule::exams) }
+    val colorOrder = remember(current) { courseColorOrder(allSessions) }
     val selected = list.firstOrNull { it.id == viewed }
     val comparison = list.firstOrNull { it.id == compared }
-    val sessionsByWeek = remember(current) { current?.sessions.orEmpty().groupBy(ClassSession::week) }
-    val days = forcedDays ?: if (sessionsByWeek[week].orEmpty().any { it.day > 5 }) 7 else 5
+    val days = forcedDays ?: if (term == null) 5 else weekDays(term, week, allSessions, exams, data.showNonCurrentWeekCourses)
+    val selectBlock: (WeekBlock) -> Unit = { block ->
+        when (block) {
+            is WeekBlock.Course -> session = block.session
+            is WeekBlock.Test -> exam = block.slot.exam
+        }
+    }
     val closeHistory: () -> Unit = {
         when {
             compared != null -> compared = null
@@ -143,25 +159,16 @@ internal fun TimetableScreen(
             comparison != null -> "课表差异"
             selected != null -> "课表快照"
             history -> "历史快照"
-            else -> term?.label ?: "课表"
+            else -> "课表"
         },
-        titleOverflow = TextOverflow.MiddleEllipsis,
+        titleContent = if (term != null && !history) ({
+            WeekTitle(term, week, today, actualWeek, { chooseWeek = true }) { model.selectedWeek = null }
+        }) else null,
         back = if (history) closeHistory else null,
         actions = {
             if (!history && term != null) {
                 IconButton(onClick = { forcedDays = if (days == 5) 7 else 5 }) {
                     Icon(Icons.Rounded.CalendarViewWeek, "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图")
-                }
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "更多课表操作") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("切换学期") }, onClick = { menu = false; chooseTerm = true })
-                        DropdownMenuItem(text = { Text("学期设置") }, onClick = { menu = false; editTerm = true })
-                        DropdownMenuItem(text = { Text("历史快照") }, onClick = { menu = false; history = true })
-                        if (forcedDays != null) DropdownMenuItem(
-                            text = { Text("按本周课次选择列数") }, onClick = { menu = false; forcedDays = null },
-                        )
-                    }
                 }
             }
         },
@@ -170,7 +177,10 @@ internal fun TimetableScreen(
         if (term != null && (versions == null || loadError != null)) {
             LoadState(padding, loadError) { retry++ }
         } else {
-            Content(padding, maxWidth = 1120.dp) {
+            BoxWithConstraints {
+                val viewport = maxHeight - padding.calculateTopPadding() - padding.calculateBottomPadding() - LocalDockSpacing.current
+                val rowHeight = ((viewport - 12.dp - weekHeaderHeight - periodGap * 2) / 12).coerceIn(46.dp, 50.dp)
+                Content(padding, maxWidth = 1120.dp) {
                 when {
                     term == null -> item {
                         EmptyStateCard("暂无课表", "同步后可离线查看每周课次。", Icons.Rounded.CalendarViewWeek) {
@@ -213,21 +223,16 @@ internal fun TimetableScreen(
                     }
                     else -> {
                         item {
-                            WeekControl(
-                                term.weeks, week, actualWeek, onChoose = { chooseWeek = true },
-                                onPrevious = { model.selectedWeek = week - 1 }, onNext = { model.selectedWeek = week + 1 },
-                                onReset = { model.selectedWeek = null },
-                            )
-                        }
-                        item {
                             key(term.id) {
-                                WeekPager(term, week, now, sessionsByWeek, forcedDays, { model.selectedWeek = it }) { choices ->
-                                    if (choices.size == 1) session = choices.single() else conflict = choices
+                                WeekPager(term, week, now, allSessions, exams, colorOrder, forcedDays, rowHeight,
+                                    data.showNonCurrentWeekCourses, { model.selectedWeek = it }, { otherWeek = it }) { choices ->
+                                    if (choices.size == 1) selectBlock(choices.single()) else conflict = choices
                                 }
                             }
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -251,6 +256,18 @@ internal fun TimetableScreen(
                     )
                 }
             }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("显示非本周课程", Modifier.weight(1f))
+                Switch(data.showNonCurrentWeekCourses, { model.setting(showNonCurrentWeekCoursesFlag, it) },
+                    enabled = !model.busy, modifier = Modifier.semantics { contentDescription = "显示非本周课程" })
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { chooseWeek = false; chooseTerm = true }) { Text("切换学期") }
+                TextButton(onClick = { chooseWeek = false; editTerm = true }) { Text("学期设置") }
+                TextButton(onClick = { chooseWeek = false; history = true }) { Text("历史快照与对比") }
+                TextButton(onClick = { chooseWeek = false; open(Destination.Exams) }) { Text("查看完整考表") }
+                if (forcedDays != null) TextButton(onClick = { forcedDays = null; chooseWeek = false }) { Text("按本周课次选择列数") }
+            }
         }
     }
     if (chooseComparison && selected != null) {
@@ -267,40 +284,57 @@ internal fun TimetableScreen(
     }
     if (conflict.isNotEmpty()) {
         ToolkitBottomSheet("时间冲突课次", { conflict = emptyList() }) {
-            for (choice in conflict) SessionChoice(choice) {
-                conflict = emptyList()
-                session = choice
+            for (choice in conflict) {
+                val choose = { conflict = emptyList(); selectBlock(choice) }
+                when (choice) {
+                    is WeekBlock.Course -> SessionChoice(choice.session, choose)
+                    is WeekBlock.Test -> ToolkitCard(onClick = choose) { Text(choice.slot.exam.name); Text(choice.slot.exam.time) }
+                }
             }
         }
     }
-    session?.let { SessionDetails(it) { session = null } }
+    session?.let { SessionDetails(it, colorIndex = colorOrder[it.name] ?: 0) { session = null } }
+    otherWeek?.let { SessionDetails(it.session, it.weeks, colorOrder[it.session.name] ?: 0) { otherWeek = null } }
+    exam?.let { ExamDetails(it, { exam = null }) { exam = null; open(Destination.Exams) } }
+}
+
+private val timetableSemester = Regex("""(\d{4}).*?([12一二])\s*学期""")
+private fun TimetableTerm.shortLabel(): String {
+    val (year, half) = timetableSemester.find(label)?.destructured
+        ?: return "${monday.year}${if (monday.monthValue >= 7) "秋" else "春"}"
+    return if (half == "1" || half == "一") "${year}秋" else "${year.toInt() + 1}春"
 }
 
 @Composable
-private fun WeekControl(
-    weeks: Int, week: Int, actualWeek: Int?, onChoose: () -> Unit,
-    onPrevious: () -> Unit, onNext: () -> Unit, onReset: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalButton(onClick = onChoose) {
-            Text("第 $week 周")
-            Icon(Icons.Rounded.KeyboardArrowDown, "选择教学周", Modifier.size(18.dp))
+private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWeek: Int?, choose: () -> Unit, reset: () -> Unit) {
+    Column {
+        Row(Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(role = Role.Button, onClick = choose)
+            .semantics { contentDescription = "选择教学周，当前第 $week 周" }, verticalAlignment = Alignment.CenterVertically) {
+            Text("第 $week 周", style = MaterialTheme.typography.titleLarge)
+            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(19.dp))
         }
-        Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterStart) {
-            if (week == actualWeek) StatusPill("本周", Meaning.Info)
-            else if (actualWeek in 1..weeks) TextButton(onClick = onReset, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)) {
-                Text("回本周", style = MaterialTheme.typography.labelMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("${today.monthValue}月${today.dayOfMonth}日 ${weekdays[today.dayOfWeek.value - 1]} · ${term.shortLabel()}",
+                Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (week != actualWeek && actualWeek in 1..term.weeks) {
+                Surface(onClick = reset, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.semantics { contentDescription = "回本周" }) {
+                    Text("回本周", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
-        IconButton(onClick = onPrevious, enabled = week > 1) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "上一周") }
-        IconButton(onClick = onNext, enabled = week < weeks) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一周") }
     }
 }
+
+private fun weekDays(term: TimetableTerm, week: Int, sessions: List<ClassSession>, exams: List<Exam>, showOther: Boolean) =
+    if (sessions.any { it.day > 5 && (showOther || it.week == week) } || examSlots(term, week, exams).any { it.day > 5 }) 7 else 5
 
 @Composable
 private fun WeekPager(
-    term: TimetableTerm, week: Int, now: LocalDateTime, sessions: Map<Int, List<ClassSession>>, forcedDays: Int?,
-    select: (Int) -> Unit, open: (List<ClassSession>) -> Unit,
+    term: TimetableTerm, week: Int, now: LocalDateTime, sessions: List<ClassSession>, exams: List<Exam>,
+    colorOrder: Map<String, Int>, forcedDays: Int?, rowHeight: Dp, showOther: Boolean,
+    select: (Int) -> Unit, openOther: (OtherWeekCourse) -> Unit, open: (List<WeekBlock>) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = week - 1) { term.weeks }
     val requested by rememberUpdatedState(week)
@@ -316,73 +350,94 @@ private fun WeekPager(
         }
     }
     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().testTag("周课表")) { index ->
-        val classes = sessions[index + 1].orEmpty()
-        val days = forcedDays ?: if (classes.any { it.day > 5 }) 7 else 5
+        val selectedWeek = index + 1
+        val tests = remember(term, selectedWeek, exams) { examSlots(term, selectedWeek, exams) }
+        val classes = remember(sessions, selectedWeek) { sessions.filter { it.week == selectedWeek } }
+        val other = remember(showOther, selectedWeek, sessions, tests) {
+            if (showOther) otherWeekCourses(selectedWeek, sessions, tests) else emptyList()
+        }
+        val days = forcedDays ?: if (classes.any { it.day > 5 } || tests.any { it.day > 5 } ||
+            other.any { it.session.day > 5 }) 7 else 5
+        val blocks = remember(classes, tests) { classes.map { WeekBlock.Course(it) } + tests.map { WeekBlock.Test(it) } }
         Column(Modifier.testTag("第 ${index + 1} 周课表")) {
-            if (classes.isEmpty()) Text("本周暂无课次", Modifier.padding(bottom = 8.dp))
-            WeekGrid(term, index + 1, now, days, classes, open)
+            WeekGrid(term, selectedWeek, now, days, blocks, other, colorOrder, rowHeight, openOther, open)
         }
     }
 }
 
-private data class PlacedSession(val session: ClassSession, val lane: Int)
-private data class Overlap(val placements: List<PlacedSession>, val lanes: Int)
+private sealed interface WeekBlock {
+    val start: Int
+    val end: Int
+    val day: Int
+    data class Course(val session: ClassSession) : WeekBlock {
+        override val start get() = session.start
+        override val end get() = session.end
+        override val day get() = session.day
+    }
+    data class Test(val slot: ExamSlot) : WeekBlock {
+        override val start get() = slot.start
+        override val end get() = slot.end
+        override val day get() = slot.day
+    }
+}
 
-private fun overlapLayout(sessions: List<ClassSession>): List<Overlap> {
-    val groups = mutableListOf<MutableList<ClassSession>>()
+private data class PlacedBlock(val block: WeekBlock, val lane: Int)
+private data class Overlap(val placements: List<PlacedBlock>, val lanes: Int)
+
+private fun overlapLayout(blocks: List<WeekBlock>): List<Overlap> {
+    val groups = mutableListOf<MutableList<WeekBlock>>()
     var clusterEnd = 0
-    for (session in sessions.sortedWith(sessionOrder)) {
-        if (groups.isEmpty() || session.start > clusterEnd) {
-            groups += mutableListOf<ClassSession>()
-            clusterEnd = 0
+    for (block in blocks.sortedWith(compareBy<WeekBlock> { it.start }.thenBy { it.end })) {
+        if (groups.isEmpty() || block.start > clusterEnd) {
+            groups += mutableListOf<WeekBlock>()
         }
-        groups.last().add(session)
-        clusterEnd = maxOf(clusterEnd, session.end)
+        groups.last().add(block)
+        clusterEnd = maxOf(clusterEnd, block.end)
     }
     return groups.map { group ->
         val ends = mutableListOf<Int>()
-        val placed = group.map { session ->
-            val existing = ends.indexOfFirst { it < session.start }
-            val lane = if (existing < 0) ends.size.also { ends.add(session.end) }
-            else existing.also { ends[it] = session.end }
-            PlacedSession(session, lane)
+        val placed = group.map { block ->
+            val existing = ends.indexOfFirst { it < block.start }
+            val lane = if (existing < 0) ends.size.also { ends.add(block.end) }
+            else existing.also { ends[it] = block.end }
+            PlacedBlock(block, lane)
         }
         Overlap(placed, ends.size)
     }
 }
 
-private val periodHeight = 58.dp
-private val breakHeight = 14.dp
-private val headerHeight = 48.dp
-private fun periodTop(period: Int) = periodHeight * (period - 1) + breakHeight * ((period - 1) / 5).coerceAtMost(2)
+private val periodGap = 4.dp
+private val weekHeaderHeight = 38.dp
 
 @Composable
 private fun WeekGrid(
-    term: TimetableTerm, week: Int, now: LocalDateTime, days: Int, sessions: List<ClassSession>,
-    open: (List<ClassSession>) -> Unit,
+    term: TimetableTerm, week: Int, now: LocalDateTime, days: Int, blocks: List<WeekBlock>, other: List<OtherWeekCourse>,
+    colorOrder: Map<String, Int>, rowHeight: Dp, openOther: (OtherWeekCourse) -> Unit, open: (List<WeekBlock>) -> Unit,
 ) {
-    val count = maxOf(13, sessions.maxOfOrNull(ClassSession::end) ?: 0)
-    val overlaps = remember(sessions, days) { (1..days).map { day -> overlapLayout(sessions.filter { it.day == day }) } }
+    val count = maxOf(13, blocks.maxOfOrNull { it.end } ?: 0, other.maxOfOrNull { it.session.end } ?: 0)
+    val overlaps = remember(blocks, days) { (1..days).map { day -> overlapLayout(blocks.filter { it.day == day }) } }
     val scheme = MaterialTheme.colorScheme
+    val muted = if (isSystemInDarkTheme()) CourseColors(Color(0xFF232833), Color(0xFFB8C0CF))
+        else CourseColors(Color(0xFFECEFF5), Color(0xFF60697A))
+    val month = term.dateFor(week, 1).monthValue
+    fun top(period: Int) = rowHeight * (period - 1) + periodGap * ((period - 1) / 5).coerceAtMost(2)
+    fun blockHeight(start: Int, end: Int) = top(end) + rowHeight - top(start)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val trackWidth = 38.dp
+        val trackWidth = 34.dp
         val dayWidth = (maxWidth - trackWidth) / days
         Row {
             Column(Modifier.width(trackWidth)) {
-                Box(Modifier.height(headerHeight), contentAlignment = Alignment.CenterStart) {
-                    Text("节次", style = MaterialTheme.typography.labelSmall)
+                Box(Modifier.height(weekHeaderHeight), contentAlignment = Alignment.CenterStart) {
+                    Text("${month}月", style = MaterialTheme.typography.labelSmall)
                 }
                 for (period in 1..count) {
-                    if (period == 6 || period == 11) {
-                        Box(Modifier.fillMaxWidth().height(breakHeight), contentAlignment = Alignment.Center) {
-                            Text(if (period == 6) "午休" else "晚间",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 12.sp),
-                                color = scheme.onSurfaceVariant)
-                        }
-                    }
-                    Column(Modifier.height(periodHeight), verticalArrangement = Arrangement.Center) {
-                        Text("$period", style = MaterialTheme.typography.labelMedium)
-                        Text(periodTime(period), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"))
+                    if (period == 6 || period == 11) Box(Modifier.height(periodGap))
+                    Column(Modifier.height(rowHeight).semantics { contentDescription =
+                        "第 $period 节，${periodTime(period)} 至 ${periodTime(period, true)}" }, verticalArrangement = Arrangement.Center) {
+                        Text("$period", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        val timeStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum")
+                        Text(periodTime(period), style = timeStyle, color = scheme.onSurfaceVariant)
+                        Text(periodTime(period, true), style = timeStyle, color = scheme.onSurfaceVariant)
                     }
                 }
             }
@@ -390,48 +445,47 @@ private fun WeekGrid(
                 val date = term.dateFor(week, day + 1)
                 val today = date == now.toLocalDate()
                 Column(Modifier.width(dayWidth)) {
-                    Column(Modifier.height(headerHeight).fillMaxWidth().background(scheme.surfaceContainerLow),
+                    Column(Modifier.height(weekHeaderHeight).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(weekdays[day], style = MaterialTheme.typography.labelMedium)
-                        Surface(shape = CircleShape, color = if (today) scheme.primary else scheme.surfaceContainerLow,
+                        Text(weekdays[day].takeLast(1), style = MaterialTheme.typography.labelMedium)
+                        Surface(shape = CircleShape, color = if (today) scheme.primary else Color.Transparent,
                             contentColor = if (today) scheme.onPrimary else scheme.onSurfaceVariant) {
                             Text("${date.monthValue}/${date.dayOfMonth}", Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    Box(Modifier.height(periodTop(count) + periodHeight).fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            for (period in 1..count) {
-                                if (period == 6 || period == 11) Box(Modifier.height(breakHeight).fillMaxWidth().background(scheme.surfaceContainer))
-                                Box(Modifier.height(periodHeight).fillMaxWidth()) { HorizontalDivider(color = scheme.outlineVariant) }
-                            }
+                    Box(Modifier.height(top(count) + rowHeight).fillMaxWidth()) {
+                        for (candidate in other.filter { it.session.day == day + 1 }) {
+                            val row = candidate.session
+                            CourseBlock(row, muted, Modifier.offset(y = top(row.start)).width(dayWidth)
+                                .height(blockHeight(row.start, row.end)), weeks = candidate.weeks) { openOther(candidate) }
                         }
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(scheme.outlineVariant))
                         for (group in groups) {
-                            val choices = group.placements.map(PlacedSession::session)
+                            val choices = group.placements.map(PlacedBlock::block)
                             val laneWidth = dayWidth / group.lanes
                             if (group.lanes > 1 && laneWidth < 48.dp) {
-                                val first = choices.first()
-                                val end = choices.maxOf(ClassSession::end)
-                                CourseBlock(first, choices, Modifier.offset(y = periodTop(first.start)).width(dayWidth)
-                                    .height(periodTop(end) + periodHeight - periodTop(first.start)), opensGroup = true, open = open)
+                                val first = choices.firstOrNull { it is WeekBlock.Test }
+                                    ?: choices.firstOrNull { it is WeekBlock.Course && it.session.adjusted }
+                                    ?: choices.first()
+                                val start = choices.minOf { it.start }
+                                val end = choices.maxOf { it.end }
+                                WeekTile(first, choices, colorOrder, Modifier.offset(y = top(start)).width(dayWidth)
+                                    .height(blockHeight(start, end)), true) { open(choices) }
                             } else {
-                                for ((classSession, lane) in group.placements) {
-                                    CourseBlock(classSession, choices, Modifier.offset(x = laneWidth * lane, y = periodTop(classSession.start))
-                                        .width(laneWidth).height(periodTop(classSession.end) + periodHeight - periodTop(classSession.start)), open = open)
+                                for ((block, lane) in group.placements) {
+                                    WeekTile(block, choices, colorOrder, Modifier.offset(x = laneWidth * lane, y = top(block.start))
+                                        .width(laneWidth).height(blockHeight(block.start, block.end)), false) { open(listOf(block)) }
                                 }
                             }
                         }
                         if (today) {
-                            for (number in 1..count) {
-                                val starts = date.atStartOfDay().plusMinutes(periodMinute(number).toLong())
-                                val ends = date.atStartOfDay().plusMinutes(periodMinute(number, end = true).toLong())
-                                if (now >= starts && now <= ends) {
-                                    val fraction = Duration.between(starts, now).seconds.toFloat() /
-                                        Duration.between(starts, ends).seconds
-                                    Box(Modifier.offset(y = periodTop(number) + periodHeight * fraction)
-                                        .height(2.dp).fillMaxWidth().background(scheme.primary)
-                                        .semantics { contentDescription = "当前时间" })
+                            val minute = now.hour * 60 + now.minute + now.second / 60f
+                            (1..count).firstOrNull { minute >= periodMinute(it) && minute <= periodMinute(it, true) }?.let { number ->
+                                val fraction = (minute - periodMinute(number)) / (periodMinute(number, true) - periodMinute(number))
+                                Box(Modifier.offset(y = top(number) + rowHeight * fraction - 2.5.dp).height(5.dp).fillMaxWidth()
+                                    .semantics { contentDescription = "当前时间" }) {
+                                    Box(Modifier.align(Alignment.CenterStart).height(1.5.dp).fillMaxWidth().background(scheme.primary))
+                                    Box(Modifier.align(Alignment.CenterStart).size(5.dp).background(scheme.primary, CircleShape))
                                 }
                             }
                         }
@@ -443,50 +497,95 @@ private fun WeekGrid(
 }
 
 @Composable
+private fun WeekTile(block: WeekBlock, related: List<WeekBlock>, orders: Map<String, Int>, bounds: Modifier, grouped: Boolean, open: () -> Unit) {
+    when (block) {
+        is WeekBlock.Course -> CourseBlock(block.session, TimetablePalette.colors(orders[block.session.name] ?: 0), bounds,
+            related.size, grouped, open = open)
+        is WeekBlock.Test -> ExamBlock(block.slot.exam, bounds, if (grouped) related.size else 1, open)
+    }
+}
+
+@Composable
 private fun CourseBlock(
-    session: ClassSession, related: List<ClassSession>, bounds: Modifier, opensGroup: Boolean = false,
-    open: (List<ClassSession>) -> Unit,
+    session: ClassSession, palette: CourseColors, bounds: Modifier, related: Int = 1, grouped: Boolean = false,
+    weeks: List<Int> = emptyList(), open: () -> Unit,
 ) {
-    val palette = TimetablePalette.colors(session.name)
-    val scheme = MaterialTheme.colorScheme
-    val warning = Meaning.Warning.colors()
-    val conflict = related.size > 1
-    val adjusted = if (opensGroup) related.any(ClassSession::adjusted) else session.adjusted
-    val room = session.end - session.start
     Surface(
-        onClick = { open(if (opensGroup) related else listOf(session)) },
+        onClick = open,
         modifier = bounds.padding(1.dp).semantics {
             contentDescription = buildString {
-                append("${session.name}，${session.whenText}")
-                if (adjusted) append("，平台调课")
-                if (conflict) append("，${related.size} 个课次时间冲突")
+                if (weeks.isNotEmpty()) append("非本周，")
+                append("${session.name}，${if (weeks.isEmpty()) session.whenText else formatWeeks(weeks)}")
+                if (session.adjusted) append("，平台调课")
+                if (related > 1) append("，$related 个课次时间冲突")
             }
         },
         color = palette.container, contentColor = palette.content,
-        shape = RoundedCornerShape(10.dp),
-        border = if (adjusted) BorderStroke(1.dp, warning.accent) else null,
+        shape = RoundedCornerShape(8.dp),
     ) {
-        Box {
-            if (conflict) Box(Modifier.width(3.dp).fillMaxHeight().background(scheme.error))
-            Column(Modifier.fillMaxWidth().padding(start = 5.dp, end = 3.dp, top = 4.dp)) {
-                if (conflict || adjusted) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                        val badgeStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp)
-                        if (conflict) Text("冲突${related.size}", style = badgeStyle, color = scheme.onErrorContainer,
-                            modifier = Modifier.background(scheme.errorContainer, CircleShape).padding(horizontal = 1.dp),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (adjusted) Text("调", style = badgeStyle, color = warning.onContainer,
-                            modifier = Modifier.background(warning.container, CircleShape).padding(horizontal = 2.dp))
+        BoxWithConstraints(Modifier.fillMaxHeight().padding(horizontal = 4.dp, vertical = 3.dp)) {
+            val lineHeight = with(LocalDensity.current) { 12.5.sp.toDp() }
+            val textHeight = maxHeight - if (grouped) 10.dp else 0.dp
+            val details = buildAnnotatedString {
+                withStyle(ParagraphStyle(lineHeight = 12.5.sp)) {
+                    if (weeks.isNotEmpty()) {
+                        withStyle(SpanStyle(fontSize = 9.sp)) { append("[非本周]") }
+                        if (maxWidth < 48.dp) append('\n')
+                    }
+                    if (session.adjusted) withStyle(SpanStyle(fontSize = 9.sp, color = palette.content.copy(alpha = 0.92f))) { append("[调]") }
+                    append(session.name)
+                    append(session.teachingType?.symbol.orEmpty())
+                }
+                if (session.location.isNotBlank() || session.teacher.isNotBlank()) {
+                    withStyle(ParagraphStyle(lineHeight = 11.5.sp)) {
+                        if (session.location.isNotBlank()) withStyle(SpanStyle(fontSize = 10.sp, color = palette.content.copy(alpha = 0.92f))) {
+                            append("@${session.location}")
+                        }
+                        if (session.teacher.isNotBlank()) withStyle(SpanStyle(fontSize = 10.sp, color = palette.content.copy(alpha = 0.85f))) {
+                            if (session.location.isNotBlank()) append('\n')
+                            append(session.teacher)
+                        }
                     }
                 }
-                Text(session.name, style = MaterialTheme.typography.labelSmall, maxLines = if (room > 0) 4 else 2,
-                    overflow = TextOverflow.Ellipsis)
-                if (room > 0 && session.location.isNotBlank()) {
-                    Text(session.location, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
             }
+            Text(details, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold, lineHeight = 12.5.sp),
+                maxLines = (textHeight / lineHeight).toInt().coerceAtLeast(1), overflow = TextOverflow.Ellipsis)
+            if (grouped) Text("×$related", Modifier.align(Alignment.BottomEnd).background(Color.White.copy(alpha = 0.23f), CircleShape)
+                .padding(horizontal = 2.dp), fontSize = 8.sp, lineHeight = 9.sp, color = Color.White)
         }
     }
+}
+
+@Composable
+private fun ExamBlock(exam: Exam, bounds: Modifier, related: Int, open: () -> Unit) {
+    val colors = Meaning.Warning.colors()
+    Surface(onClick = open, modifier = bounds.padding(1.dp).semantics {
+        contentDescription = "查看${exam.name}考试详情" + if (related > 1) "，$related 项时间冲突" else ""
+    }, color = colors.container, contentColor = colors.onContainer, shape = RoundedCornerShape(8.dp)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth().drawBehind {
+            drawRoundRect(colors.accent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()))))
+        }.padding(horizontal = 4.dp, vertical = 3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("考", Modifier.background(colors.onContainer, CircleShape).padding(horizontal = 3.dp),
+                    color = colors.container, fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
+                Text(exam.name, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold)
+                if (exam.location.isNotBlank()) Text("@${exam.location}", fontSize = 10.sp, lineHeight = 11.sp)
+            }
+            if (related > 1) Text("×$related", Modifier.align(Alignment.BottomEnd), fontSize = 9.sp, lineHeight = 10.sp)
+        }
+    }
+}
+
+private fun formatWeeks(weeks: List<Int>): String {
+    val ranges = mutableListOf<IntRange>()
+    for (week in weeks) {
+        val previous = ranges.lastOrNull()
+        if (previous != null && week == previous.last + 1) ranges[ranges.lastIndex] = previous.first..week
+        else ranges += week..week
+    }
+    return "第 ${ranges.joinToString("、") { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" }} 周"
 }
 
 @Composable
@@ -508,8 +607,8 @@ private fun SessionChoice(session: ClassSession, open: () -> Unit) {
 }
 
 @Composable
-internal fun SessionDetails(session: ClassSession, close: () -> Unit) {
-    val palette = TimetablePalette.colors(session.name)
+internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(), colorIndex: Int = 0, close: () -> Unit) {
+    val palette = TimetablePalette.colors(colorIndex)
     ToolkitBottomSheet(session.name, close) {
         Surface(shape = MaterialTheme.shapes.small, color = palette.container, contentColor = palette.content) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -517,11 +616,28 @@ internal fun SessionDetails(session: ClassSession, close: () -> Unit) {
                 IconLine(Icons.Rounded.AccessTime, "${session.whenText} · ${session.timeText}")
             }
         }
+        if (weeks.isNotEmpty()) DetailValue("实际开课周次", formatWeeks(weeks))
         if (session.adjusted) StatusPill("教务系统标记为调课", Meaning.Warning)
         if (session.location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, session.location)
         if (session.teacher.isNotBlank()) IconLine(Icons.Rounded.Person, session.teacher)
         if (session.group.isNotBlank()) IconLine(Icons.Rounded.Groups, session.group)
         if (session.rawTime.isNotBlank()) IconLine(Icons.Rounded.Description, "原始安排 ${session.rawTime}")
+    }
+}
+
+@Composable
+private fun ExamDetails(exam: Exam, close: () -> Unit, fullSchedule: () -> Unit) {
+    ToolkitBottomSheet(exam.name, close, footer = {
+        Button(onClick = fullSchedule, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查看完整考表" }) {
+            Text("查看完整考表")
+        }
+    }) {
+        StatusPill("考试", Meaning.Warning)
+        IconLine(Icons.Rounded.AccessTime, exam.time)
+        IconLine(Icons.Rounded.LocationOn, exam.location.ifBlank { "考场待定" })
+        if (exam.method.isNotBlank()) DetailValue("考试方式", exam.method)
+        if (exam.examName.isNotBlank()) DetailValue("考试类别", exam.examName)
+        if (exam.note.isNotBlank()) IconLine(Icons.Rounded.Description, exam.note)
     }
 }
 
