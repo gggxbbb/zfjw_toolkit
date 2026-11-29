@@ -25,7 +25,6 @@ private const val defaultProfile = "00000000-0000-0000-0000-000000000000"
 internal const val teachingPlanKey = "teaching_plan"
 internal const val recordOverridesKey = "record_overrides"
 internal const val planOverridesKey = "plan_overrides"
-internal const val timetableFlag = "jwgpa.feature_flags.timetable"
 internal const val dynamicColorFlag = "ui.dynamic_color"
 
 internal enum class Goal(val key: String, val label: String, val default: Double) {
@@ -37,7 +36,7 @@ internal enum class Goal(val key: String, val label: String, val default: Double
 
 internal val preferenceLabels = mapOf(
     teachingPlanKey to "教学计划", recordOverridesKey to "成绩修改", planOverridesKey to "教学计划修改",
-    timetableFlag to "课表功能开关", dynamicColorFlag to "系统动态配色",
+    dynamicColorFlag to "系统动态配色",
 ) + Goal.entries.associate { it.key to it.label }
 
 @Entity(tableName = "profiles")
@@ -185,7 +184,6 @@ internal data class ToolkitData(
     val recordOverrides: RecordOverrides,
     val planOverrides: PlanOverrides,
     val goals: Map<Goal, Double>,
-    val timetableEnabled: Boolean,
     val terms: List<TimetableTerm>,
     val exams: List<ExamSchedule>,
     val dynamicColorEnabled: Boolean = true,
@@ -214,7 +212,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
                 val stored = (settings.value(goal.key) as Number?)?.toDouble()
                 stored?.takeIf { it > 0 || goal == Goal.TotalMinimum || goal == Goal.DegreeMinimum } ?: goal.default
             },
-            settings.optBoolean(timetableFlag, true), dao.terms().map(StoredTerm::toTerm), dao.examSchedules(),
+            dao.terms().map(StoredTerm::toTerm), dao.examSchedules(),
             dynamicColorEnabled = settings.optBoolean(dynamicColorFlag, true),
         )
     }
@@ -253,7 +251,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
     }
 
     private suspend fun settings(): JSONObject {
-        val saved = dao.settings().associate { it.key to JSONArray(it.json).get(0) }
+        val saved = dao.settings().filter { it.key in preferenceLabels }.associate { it.key to JSONArray(it.json).get(0) }
         return jsonObject(*preferenceLabels.keys.map { it to saved[it] }.toTypedArray())
     }
 

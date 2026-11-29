@@ -39,8 +39,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,14 +83,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-@Composable
-internal fun Screen(
-    title: String,
-    back: (() -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-    content: @Composable (PaddingValues) -> Unit,
-) = ToolkitScreen(title, back, actions, content = content)
 
 @Composable
 internal fun ToolkitScreen(
@@ -164,42 +154,15 @@ internal fun LoadState(padding: PaddingValues, error: String?, retry: () -> Unit
 }
 
 @Composable
-internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
-        }
-    }
-}
-
-@Composable
 internal fun Heading(title: String) {
     Text(title, style = MaterialTheme.typography.titleLarge)
 }
 
 @Composable
-internal fun Metric(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-internal fun EmptyContent(title: String, details: String, action: @Composable () -> Unit = {}) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading(title)
-        Text(details, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        action()
+internal fun DetailValue(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(value, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -220,56 +183,21 @@ internal fun ChoiceBar(choices: List<String>, selected: Int, select: (Int) -> Un
 @Composable
 internal fun Confirm(
     title: String, body: String, action: String, onDismiss: () -> Unit,
-    destructive: Boolean = false, onConfirm: () -> Unit,
+    onConfirm: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val busy = LocalBusy.current
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
         text = { Text(body) },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
         confirmButton = {
             Button(
-                onClick = onConfirm, enabled = !LocalBusy.current,
-                colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
-                    else ButtonDefaults.buttonColors(),
+                onClick = onConfirm, enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError),
             ) { Text(action) }
         },
-    )
-}
-
-@Composable
-internal fun <T> PickerDialog(
-    title: String,
-    choices: List<T>,
-    label: (T) -> String,
-    dismiss: () -> Unit,
-    search: Boolean = false,
-    select: (T) -> Unit,
-) {
-    var query by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (search) {
-                    InputField("搜索", query, { query = it })
-                }
-                val visible = choices.filter { query.isBlank() || label(it).contains(query.trim(), ignoreCase = true) }
-                LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                    if (visible.isEmpty()) item { Text("没有可选项", Modifier.padding(vertical = 12.dp)) }
-                    items(visible.size) { index ->
-                        val item = visible[index]
-                        androidx.compose.material3.Surface(onClick = { select(item) }) {
-                            ListItem(headlineContent = { Text(label(item)) })
-                        }
-                        if (index < visible.lastIndex) HorizontalDivider()
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = dismiss) { Text("关闭") } },
     )
 }
 
@@ -409,6 +337,7 @@ internal fun SettingsRow(
 @Composable
 internal fun ToolkitBottomSheet(
     title: String, dismiss: () -> Unit, scrollable: Boolean = true, horizontalPadding: Dp = 20.dp,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val busy = LocalBusy.current
@@ -425,7 +354,9 @@ internal fun ToolkitBottomSheet(
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                 IconButton(onClick = dismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "关闭$title") }
             }
-            Column(scroll.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            val body = if (footer == null) Modifier else Modifier.weight(1f, fill = false)
+            Column(body.then(scroll).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            footer?.invoke(this)
         }
     }
 }

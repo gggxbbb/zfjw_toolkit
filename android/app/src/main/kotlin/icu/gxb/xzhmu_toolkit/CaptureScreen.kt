@@ -21,12 +21,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.Pending
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,12 +50,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
@@ -85,6 +104,17 @@ internal data class TimetableReview(
 )
 
 private enum class BrowserStage { Idle, Fetching, Portal, Review, Failed }
+private enum class SyncStep(val text: String, val meaning: Meaning) {
+    Pending("待开始", Meaning.Neutral), Active("进行中", Meaning.Info),
+    Complete("已完成", Meaning.Success), Skipped("已跳过", Meaning.Warning),
+}
+
+private val CaptureKind.icon: ImageVector get() = when (this) {
+    CaptureKind.Grades -> Icons.Rounded.Assessment
+    CaptureKind.Plan -> Icons.Rounded.School
+    CaptureKind.Exams -> Icons.Rounded.Event
+    CaptureKind.Timetable -> Icons.Rounded.CalendarMonth
+}
 
 private class CampusCapture(
     private val context: Context,
@@ -102,6 +132,7 @@ private class CampusCapture(
     private val webViews = mutableListOf<WebView>()
     private var batch = CaptureBatch()
     val issues = mutableListOf<String>()
+    private val steps = mutableStateMapOf<CaptureKind, SyncStep>()
     var inProgress by mutableStateOf(false)
         private set
     var progressId by mutableStateOf(0)
@@ -117,6 +148,8 @@ private class CampusCapture(
 
     private val current get() = queue.getOrNull(position)
     val timeoutMillis get() = if (stage == BrowserStage.Portal && desktopPortal) 20_000L else 60_000L
+
+    fun progress(kind: CaptureKind) = steps[kind] ?: if (kind in queue) SyncStep.Pending else SyncStep.Skipped
 
     fun createView(): FrameLayout = object : FrameLayout(context) {
         override fun onInterceptTouchEvent(event: MotionEvent) = !interactive || super.onInterceptTouchEvent(event)
@@ -136,6 +169,7 @@ private class CampusCapture(
         position = 0
         batch = CaptureBatch()
         issues.clear()
+        steps.clear()
         portalOpened = false
         result = null
         failure = null
@@ -145,7 +179,10 @@ private class CampusCapture(
 
     fun signIn() {
         if (active == null) return
-        if (position >= queue.size) position = 0
+        if (position >= queue.size) {
+            position = 0
+            steps.clear()
+        }
         failure = null
         result = null
         openPortal()
@@ -156,6 +193,7 @@ private class CampusCapture(
         batch = CaptureBatch(grades = records, gradeSource = "file")
         position = queue.size
         issues.clear()
+        steps[CaptureKind.Grades] = SyncStep.Complete
         finish()
     }
 
@@ -193,6 +231,7 @@ private class CampusCapture(
         }
         stage = BrowserStage.Fetching
         injected = false
+        steps[next] = SyncStep.Active
         busy("正在同步${next.label}…")
         active?.loadUrl(next.url)
     }
@@ -224,12 +263,16 @@ private class CampusCapture(
     }
 
     private fun skip(reason: String) {
-        current?.let { issues.add("${it.label}：$reason") }
+        current?.let {
+            steps[it] = SyncStep.Skipped
+            issues.add("${it.label}：$reason")
+        }
         position++
         fetch()
     }
 
     private fun fail(reason: String) {
+        queue.drop(position).forEach { steps[it] = SyncStep.Skipped }
         if (!batch.isEmpty) {
             queue.drop(position).forEach { issues.add("${it.label}：$reason") }
             finish()
@@ -410,8 +453,7 @@ private class CampusCapture(
                             CaptureKind.Timetable -> batch.copy(timetable = parseTimetable(reply))
                             CaptureKind.Grades -> batch
                         }
-                        position++
-                        fetch()
+                        complete(target)
                     }
                 }
             }
@@ -440,6 +482,11 @@ private class CampusCapture(
     private fun gradeResult(records: List<CourseRecord>) {
         require(records.isNotEmpty()) { "未读取到成绩" }
         batch = batch.copy(grades = records)
+        complete(CaptureKind.Grades)
+    }
+
+    private fun complete(kind: CaptureKind) {
+        steps[kind] = SyncStep.Complete
         position++
         fetch()
     }
@@ -450,9 +497,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     val context = LocalContext.current
     val data = model.data ?: return
     val controller = remember(kind) {
-        val queue = if (kind != null) listOf(kind) else CaptureKind.entries.filter {
-            it != CaptureKind.Timetable || data.timetableEnabled
-        }
+        val queue = kind?.let(::listOf) ?: CaptureKind.entries
         val selected = if (kind == CaptureKind.Timetable) model.selectedTerm else null
         CampusCapture(context, queue, selected)
     }
@@ -472,6 +517,9 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
             parseGradeHtml(html).also { require(it.isNotEmpty()) { "文件中没有成绩记录" } }
         }) { controller.importGrades(it) }
     }
+    val importGrades = if (kind == CaptureKind.Grades) {
+        { file.launch(arrayOf("text/html", "text/plain", "application/octet-stream")) }
+    } else null
     DisposableEffect(controller) {
         onDispose { controller.close() }
     }
@@ -499,20 +547,20 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     }
 
     val title = when {
-        showChanges -> "课表变化"
+        showChanges -> "课表差异"
         kind != null -> "同步${kind.label}"
         else -> "同步教务数据"
     }
-    Screen(title, if (showChanges) ({ showChanges = false }) else back, actions = {
-        if (kind == CaptureKind.Grades && result == null && !controller.interactive) {
-            TextButton(onClick = { file.launch(arrayOf("text/html", "text/plain", "application/octet-stream")) },
-                enabled = !busy) { Text("从文件导入") }
+    ToolkitScreen(title, if (showChanges) ({ showChanges = false }) else back, actions = {
+        if (importGrades != null && result == null && failure == null && !controller.interactive) {
+            TextButton(onClick = importGrades, enabled = !busy) { Text("导入 HTML") }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (controller.interactive && result == null && failure == null) {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Text(controller.status, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+                val colors = Meaning.Info.colors()
+                Surface(Modifier.fillMaxWidth(), color = colors.container, contentColor = colors.onContainer) {
+                    IconLine(Icons.AutoMirrored.Rounded.Login, controller.status, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
                 }
             }
             Box(Modifier.weight(1f)) {
@@ -533,7 +581,8 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                             result != null -> {
                                 val review = timetable
                                 CaptureReviewContent(result, review, controller.issues + listOfNotNull(timetableError),
-                                    date, showChanges, { showChanges = true }, { configure = true }) {
+                                    date, showChanges, { showChanges = true }, { configure = true },
+                                    controller::start, controller::signIn) {
                                     if (review != null && date == null) {
                                         configure = true
                                     } else {
@@ -548,8 +597,8 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                                     }
                                 }
                             }
-                            failure != null -> CaptureError(failure, controller::start, controller::signIn)
-                            else -> SyncProgress(controller.status)
+                            failure != null -> CaptureError(failure, controller::start, controller::signIn, importGrades)
+                            else -> SyncProgress(controller.status, kind?.let(::listOf) ?: CaptureKind.entries, controller::progress)
                         }
                     }
                 }
@@ -575,31 +624,36 @@ private fun CaptureReviewContent(
     showChanges: Boolean,
     openChanges: () -> Unit,
     configure: () -> Unit,
+    retry: () -> Unit,
+    signIn: () -> Unit,
     save: () -> Unit,
 ) {
-    Content(androidx.compose.foundation.layout.PaddingValues()) {
+    Content(PaddingValues()) {
         if (showChanges && review != null) {
             item { Heading(review.capture.label) }
             changeItems(review.changes)
         } else {
-            item {
-                Section("核对同步结果") {
-                    batch.grades?.let { records ->
-                        Metric("成绩", "${records.size} 条记录 · ${records.map(CourseRecord::key).distinct().size} 门课程")
+            item { Heading("核对同步结果") }
+            batch.grades?.let { records -> item {
+                CaptureResultCard(CaptureKind.Grades, "${records.size} 条成绩记录 · ${records.map(CourseRecord::key).distinct().size} 门课程")
+            } }
+            batch.plan?.let { plan -> item { CaptureResultCard(CaptureKind.Plan, "${plan.courses.size} 门课程") } }
+            batch.exams?.let { capture -> item { CaptureResultCard(CaptureKind.Exams, "${capture.exams.size} 场考试") } }
+            review?.let { current -> item {
+                ToolkitCard {
+                    IconLine(CaptureKind.Timetable.icon, "课表 · ${current.capture.sessions.size} 次课")
+                    ChangeTotals(current.changes)
+                    if (current.changes.isNotEmpty()) TextButton(onClick = openChanges) { Text("查看课表差异") }
+                    if (current.term == null) FilledTonalButton(onClick = configure) {
+                        Text(monday?.let { "学期起始日期 $it" } ?: "设置学期起始日期")
                     }
-                    batch.plan?.let { Metric("教学计划", "${it.courses.size} 门课程") }
-                    batch.exams?.let { Metric("考表", "${it.exams.size} 场考试") }
-                    review?.let {
-                        Metric("课表", "${it.capture.sessions.size} 次课")
-                        Metric("课表变化", "${it.changes.size} 次")
-                        if (it.changes.isNotEmpty()) TextButton(onClick = openChanges) { Text("查看课表变化") }
-                        if (it.term == null) {
-                            FilledTonalButton(onClick = configure) {
-                                Text(monday?.let { value -> "开学日期 $value" } ?: "设置学期起始日期")
-                            }
-                        }
-                    }
-                    issues.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            } }
+            if (issues.isNotEmpty()) item {
+                ToolkitCard {
+                    StatusPill("部分数据同步失败", Meaning.Warning, Icons.Rounded.ErrorOutline)
+                    issues.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    CaptureRecoveryActions(retry, signIn, null)
                 }
             }
             item {
@@ -612,22 +666,58 @@ private fun CaptureReviewContent(
 }
 
 @Composable
-private fun CaptureError(message: String, retry: () -> Unit, signIn: () -> Unit) {
-    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = retry) { Text("重试") }
-            FilledTonalButton(onClick = signIn) { Text("登录数字徐医") }
+private fun CaptureResultCard(kind: CaptureKind, description: String) {
+    ToolkitCard {
+        IconLine(kind.icon, kind.label)
+        Text(description, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun CaptureError(message: String, retry: () -> Unit, signIn: () -> Unit, importGrades: (() -> Unit)?) {
+    Content(PaddingValues()) {
+        item {
+            ToolkitCard {
+                StatusPill("同步失败", Meaning.Danger, Icons.Rounded.ErrorOutline)
+                Text(message, style = MaterialTheme.typography.titleMedium)
+                CaptureRecoveryActions(retry, signIn, importGrades)
+            }
         }
     }
 }
 
 @Composable
-private fun SyncProgress(message: String) {
-    Box(contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            CircularProgressIndicator()
-            Text(message)
+private fun CaptureRecoveryActions(retry: () -> Unit, signIn: () -> Unit, importGrades: (() -> Unit)?) {
+    val enabled = !LocalBusy.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = retry, enabled = enabled) { Text("重试") }
+        FilledTonalButton(onClick = signIn, enabled = enabled) { Text("重新登录数字徐医") }
+        if (importGrades != null) TextButton(onClick = importGrades, enabled = enabled) { Text("从 HTML 文件导入成绩") }
+    }
+}
+
+@Composable
+private fun SyncProgress(message: String, kinds: List<CaptureKind>, status: (CaptureKind) -> SyncStep) {
+    Content(PaddingValues()) {
+        item { Heading(message) }
+        items(kinds.size) { index ->
+            val kind = kinds[index]
+            val step = status(kind)
+            ToolkitCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconLine(kind.icon, kind.label, Modifier.weight(1f))
+                    if (step == SyncStep.Active) CircularProgressIndicator(
+                        Modifier.size(18.dp).semantics { contentDescription = "正在同步${kind.label}" }, strokeWidth = 2.dp,
+                    )
+                    StatusPill(step.text, step.meaning, when (step) {
+                        SyncStep.Complete -> Icons.Rounded.CheckCircle
+                        SyncStep.Pending -> Icons.Rounded.Pending
+                        SyncStep.Skipped -> Icons.Rounded.SkipNext
+                        SyncStep.Active -> null
+                    })
+                }
+            }
         }
     }
 }

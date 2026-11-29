@@ -74,7 +74,6 @@ internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
         }
     }
 }
-
 private enum class GradeFilter(val label: String) { All("全部"), Degree("学位课"), Failing("不及格") }
 
 @Composable
@@ -291,13 +290,5 @@ private fun GradeWarnings(title: String, records: List<CourseRecord>, meaning: M
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun DetailValue(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(value, style = MaterialTheme.typography.labelLarge)
     }
 }

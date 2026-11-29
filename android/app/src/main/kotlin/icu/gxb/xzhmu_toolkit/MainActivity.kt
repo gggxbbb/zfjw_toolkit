@@ -224,7 +224,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                     ) {
                         composable(Destination.Home.name) {
                             if (data == null) {
-                                Screen("徐医工具箱") { padding ->
+                                ToolkitScreen("徐医工具箱") { padding ->
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
                             } else HomeScreen(data, model, openFromHome)

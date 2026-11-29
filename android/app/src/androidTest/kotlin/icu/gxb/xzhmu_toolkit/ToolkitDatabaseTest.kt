@@ -22,6 +22,7 @@ class ToolkitDatabaseTest {
         val database = Room.databaseBuilder(context, ToolkitDatabase::class.java, databaseName).build()
         try {
             val store = ToolkitStore(database)
+            val retiredFlag = "jwgpa.feature_flags.timetable"
             assertTrue(store.load().dynamicColorEnabled)
             val grade = CourseRecord(kch = "1", kcmc = "采集成绩", xf = "4", bfzcj = "90")
             val edited = RecordPatch(grade.recordKey, false, mapOf("bfzcj" to "95"))
@@ -32,7 +33,7 @@ class ToolkitDatabaseTest {
             val first = Exam("1", "考试", "2027-01-08(09:00-11:00)", "考场", "西校区", "", "", "")
             store.saveGrades("webview", listOf(grade))
             store.setSetting(recordOverridesKey, RecordOverrides(listOf(edited)).toJson())
-            store.setSetting(timetableFlag, false)
+            database.dao().putSetting(Setting(retiredFlag, "[false]"))
             store.setSetting(dynamicColorFlag, false)
             assertFalse(store.load().dynamicColorEnabled)
             store.saveTimetable(capture, date, 16, null)
@@ -42,9 +43,14 @@ class ToolkitDatabaseTest {
             store.saveExams(ExamCapture(term, capture.label, listOf(first)))
             val backup = BackupDocument.parse(store.exportBackup().encode())
             assertFalse(backup.data.getJSONObject("preferences").getBoolean(dynamicColorFlag))
+            assertFalse(backup.data.getJSONObject("preferences").has(retiredFlag))
             val legacy = org.json.JSONObject(backup.encode())
-            legacy.getJSONObject("data").getJSONObject("preferences").remove(dynamicColorFlag)
+            legacy.getJSONObject("data").getJSONObject("preferences").apply {
+                remove(dynamicColorFlag)
+                put(retiredFlag, false)
+            }
             assertTrue(store.previewBackup(BackupDocument.parse(legacy.toString())).conflicts.isEmpty())
+            legacy.getJSONObject("data").getJSONObject("preferences").put(dynamicColorFlag, false)
             val repeat = store.previewBackup(backup)
             assertTrue(repeat.conflicts.isEmpty())
             assertEquals(1, repeat.skipped.getValue(BackupTable.Exams))
@@ -55,7 +61,7 @@ class ToolkitDatabaseTest {
                 runBlocking { store.restoreBackup(repeat, false) }
             }
             assertTrue(store.load().exams.single().exams.isEmpty())
-            val replacement = store.previewBackup(backup)
+            val replacement = store.previewBackup(BackupDocument.parse(legacy.toString()))
             assertFalse(replacement.conflicts.isEmpty())
             store.restoreBackup(replacement, true)
             val restored = store.load()
@@ -63,7 +69,7 @@ class ToolkitDatabaseTest {
             assertEquals(grade, store.gradesFor(restored.gradeHistory.single().id).single())
             assertEquals(date, restored.terms.single().monday)
             assertEquals(first, restored.exams.single().exams.single())
-            assertFalse(restored.timetableEnabled)
+            assertEquals(session, store.latestTimetable(term)?.sessions?.single())
             assertFalse(restored.dynamicColorEnabled)
         } finally {
             database.close()

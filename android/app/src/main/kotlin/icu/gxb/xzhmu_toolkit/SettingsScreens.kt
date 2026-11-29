@@ -1,22 +1,35 @@
 package icu.gxb.xzhmu_toolkit
 
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -29,8 +42,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.apache.commons.io.input.BoundedInputStream
@@ -42,54 +59,42 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     var editGoals by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val busy = LocalBusy.current
-    Screen("设置") { padding ->
+    ToolkitScreen("设置") { padding ->
         Content(padding) {
-            if (android.os.Build.VERSION.SDK_INT >= 31) item {
+            item {
                 SettingsGroup("外观与显示") {
-                    SettingsRow(
-                        title = "跟随系统动态配色",
-                        icon = androidx.compose.material.icons.Icons.Rounded.Palette,
-                        trailing = {
-                            Switch(data.dynamicColorEnabled, { model.setting(dynamicColorFlag, it) }, enabled = !busy,
-                                modifier = Modifier.semantics { contentDescription = "跟随系统动态配色" })
-                        },
-                    )
-                }
-            }
-            item {
-                Section("GPA 设置") {
-                    Goal.entries.forEach { goal -> Metric(goal.label, display(data.goals.getValue(goal))) }
-                    TextButton(onClick = { editGoals = true }, enabled = !busy) { Text("编辑 GPA 设置") }
-                }
-            }
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.large,
-                ) {
-                    ListItem(
-                        headlineContent = { Text("课表") },
-                        supportingContent = { Text("显示离线课表和历史快照") },
-                        trailingContent = {
-                            Switch(data.timetableEnabled, { model.setting(timetableFlag, it) }, enabled = !busy)
-                        },
-                    )
-                }
-            }
-            item {
-                FilledTonalButton(
-                    onClick = { open(Destination.Backup) }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
-                ) { Text("数据与备份") }
-            }
-            item {
-                Section("关于") {
-                    Metric("徐医工具箱", BuildConfig.VERSION_NAME)
-                    if (BuildConfig.GIT_COMMIT.isNotBlank()) Metric("提交", BuildConfig.GIT_COMMIT.take(12))
-                    if (BuildConfig.BUILD_TIME_UTC.isNotBlank()) Metric("构建时间", BuildConfig.BUILD_TIME_UTC)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { openProjectLink(context, model, "") }) { Text("源代码") }
-                        TextButton(onClick = { openProjectLink(context, model, "/releases") }) { Text("版本发布") }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SettingsRow(
+                            title = "跟随系统动态配色", icon = Icons.Rounded.Palette,
+                            trailing = {
+                                Switch(data.dynamicColorEnabled, { model.setting(dynamicColorFlag, it) }, enabled = !busy,
+                                    modifier = Modifier.semantics { contentDescription = "跟随系统动态配色" })
+                            },
+                        )
                     }
+                    ThemePreview(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && data.dynamicColorEnabled)
+                }
+            }
+            item {
+                SettingsGroup("学业目标") {
+                    SettingsRow("GPA 目标与最低要求", Icons.Rounded.Flag,
+                        "总 GPA ${display(data.goals.getValue(Goal.TotalTarget))} · 学位 GPA ${display(data.goals.getValue(Goal.DegreeTarget))}",
+                        onClick = { if (!busy) editGoals = true }, trailing = { SettingsArrow() })
+                }
+            }
+            item {
+                SettingsGroup("数据") {
+                    SettingsRow("数据与备份", Icons.Rounded.Backup, "完整备份、成绩表格和历史导出",
+                        onClick = { if (!busy) open(Destination.Backup) }, trailing = { SettingsArrow() })
+                }
+            }
+            item {
+                SettingsGroup("关于") {
+                    AppBadge()
+                    SettingsRow("源代码", Icons.AutoMirrored.Rounded.OpenInNew, divider = true,
+                        onClick = { openProjectLink(context, model, "") })
+                    SettingsRow("版本发布", Icons.AutoMirrored.Rounded.OpenInNew, divider = true,
+                        onClick = { openProjectLink(context, model, "/releases") })
                 }
             }
         }
@@ -98,7 +103,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
         val initial = Goal.entries.map { display(data.goals.getValue(it)) }
         var values by rememberSaveable { mutableStateOf(ArrayList(initial)) }
         var error by rememberSaveable { mutableStateOf<String?>(null) }
-        EditDialog("编辑 GPA 设置", { editGoals = false }, error, onSave = {
+        EditorSheet("编辑 GPA 设置", { editGoals = false }, error, onSave = {
             val parsed = values.map { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() && v > 0 } }
             val invalid = values.indices.firstOrNull { values[it].isNotBlank() && parsed[it] == null }
             if (invalid != null) {
@@ -110,6 +115,44 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
             Goal.entries.forEachIndexed { index, goal ->
                 InputField(goal.label, values[index], { value -> values = ArrayList(values).apply { set(index, value) } },
                     KeyboardType.Decimal)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreview(dynamic: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val label = if (dynamic) "系统动态色" else "徐医蓝品牌色"
+    Row(Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (color in listOf(scheme.primary, scheme.secondary, scheme.tertiary)) {
+            Box(Modifier.size(12.dp).background(color, CircleShape))
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsArrow() {
+    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+}
+
+@Composable
+private fun AppBadge() {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+            Image(painterResource(R.mipmap.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(48.dp))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("徐医工具箱", style = MaterialTheme.typography.titleMedium)
+            Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium)
+            if (BuildConfig.GIT_COMMIT.isNotBlank()) {
+                Text("提交 ${BuildConfig.GIT_COMMIT.take(12)}", style = MaterialTheme.typography.labelMedium)
+            }
+            if (BuildConfig.BUILD_TIME_UTC.isNotBlank()) {
+                Text("构建时间 ${BuildConfig.BUILD_TIME_UTC}", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -155,11 +198,12 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
         }
     }
     val pending = preview
-    Screen("数据与备份", back) { padding ->
+    ToolkitScreen("数据与备份", back) { padding ->
         Content(padding) {
             if (pending == null) {
                 item {
-                    Section("完整备份") {
+                    ToolkitCard {
+                        IconLine(Icons.Rounded.Backup, "完整备份（JSON）")
                         Text("备份包含成绩快照、教学计划、手动修改、课表和应用设置。")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { saveBackup.launch("徐医工具箱-${LocalDate.now()}.json") }, enabled = !busy) {
@@ -171,7 +215,8 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
                     }
                 }
                 item {
-                    Section("成绩 CSV") {
+                    ToolkitCard {
+                        IconLine(Icons.Rounded.Description, "成绩表格（CSV）")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton(onClick = {
                                 csvTarget = null
@@ -185,18 +230,21 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
                 }
             } else {
                 item {
-                    Section("导入预览") {
+                    ToolkitCard {
+                        Heading("导入预览")
                         BackupTable.entries.forEach { table ->
-                            Metric(table.label, "新增 ${pending.added.getValue(table)} · 重复 ${pending.skipped.getValue(table)}")
+                            DetailValue(table.label, "新增 ${pending.added.getValue(table)} · 重复 ${pending.skipped.getValue(table)}")
                         }
                         if (pending.conflicts.isNotEmpty()) {
-                            HorizontalDivider()
-                            Text("${pending.conflicts.size} 项冲突", color = MaterialTheme.colorScheme.error)
+                            StatusPill("${pending.conflicts.size} 项冲突", Meaning.Danger, Icons.Rounded.ErrorOutline)
                         }
                     }
                 }
                 items(pending.conflicts.size) { index ->
-                    ListItem(headlineContent = { Text(pending.conflicts[index]) })
+                    val colors = Meaning.Danger.colors()
+                    Surface(shape = MaterialTheme.shapes.small, color = colors.container, contentColor = colors.onContainer) {
+                        IconLine(Icons.Rounded.ErrorOutline, pending.conflicts[index], Modifier.padding(12.dp))
+                    }
                 }
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -206,7 +254,10 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
                                 model.message("已合并备份")
                             }
                         }, enabled = !busy && pending.conflicts.isEmpty()) { Text("合并数据") }
-                        OutlinedButton(onClick = { replace = true }, enabled = !busy) { Text("替换本机数据") }
+                        val scheme = MaterialTheme.colorScheme
+                        OutlinedButton(onClick = { replace = true }, enabled = !busy,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.error),
+                            border = BorderStroke(1.dp, if (busy) scheme.outlineVariant else scheme.error)) { Text("替换本机数据") }
                         TextButton(onClick = { preview = null }, enabled = !busy) { Text("取消导入") }
                     }
                 }
@@ -214,7 +265,7 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
         }
     }
     if (history) {
-        PickerDialog("选择历史成绩", data.gradeHistory, { "${instantLabel(it.capturedAt)} · ${it.sourceLabel}" },
+        ToolkitPickerSheet("选择历史成绩", data.gradeHistory, { "${instantLabel(it.capturedAt)} · ${it.sourceLabel}" },
             dismiss = { history = false }) { snapshot ->
             history = false
             csvTarget = snapshot.id
@@ -222,7 +273,8 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
         }
     }
     if (replace && pending != null) {
-        Confirm("替换本机数据", "本机的成绩、课表和设置将被备份中的内容替换。", "确认替换", { replace = false }) {
+        Confirm("替换本机数据", "本机教务数据、修改记录和设置将全部替换为备份中的内容。此操作无法撤销。",
+            "确认替换", { replace = false }) {
             model.update({ restoreBackup(pending, true) }) {
                 replace = false
                 preview = null

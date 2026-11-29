@@ -14,15 +14,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,7 +82,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
     val today = now.toLocalDate()
     val term = data.terms.firstOrNull { it.weekAt(today) in 1..it.weeks }
     val recent by produceState(emptyList<TimetableVersion>(), data, term) {
-        value = if (data.timetableEnabled && term != null) {
+        value = if (term != null) {
             try {
                 model.store.recentTimetables(term.id)
             } catch (cancelled: CancellationException) {
@@ -115,7 +119,7 @@ internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destinati
         if (remainingToday.isNotEmpty()) {
             TodayTimeline(remainingToday, { open(Destination.Timetable) }) { course = it }
         }
-        if (nextClass == null && data.timetableEnabled && data.terms.isNotEmpty()) {
+        if (nextClass == null && term != null) {
             ToolkitCard {
                 Heading("未来七天暂无课次")
                 TextButton(onClick = { open(Destination.Timetable) }) { Text("查看课表") }
@@ -250,17 +254,22 @@ private fun TodayTimeline(items: List<CampusClass>, open: () -> Unit, details: (
 private fun NextExam(exam: Exam, today: LocalDate, priority: Boolean, open: () -> Unit) {
     val start = checkNotNull(exam.start)
     val days = ChronoUnit.DAYS.between(today, start.toLocalDate()).coerceAtLeast(0)
-    val label = when (days) { 0L -> "今天"; 1L -> "明天"; else -> "$days 天" }
     val tone = if (days == 0L) Meaning.Danger else if (priority) Meaning.Warning else Meaning.Info
     ToolkitCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看考表" }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("最近一场考试", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            StatusPill(label, tone)
+            StatusPill(examCountdown(days), tone)
         }
         Text(exam.name, style = MaterialTheme.typography.titleLarge)
         IconLine(Icons.Rounded.AccessTime, "${relativeDate(start, today)}–${exam.end?.format(shortTime).orEmpty()}")
         if (exam.location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, exam.location)
     }
+}
+
+private fun examCountdown(days: Long) = when (days) {
+    0L -> "今天"
+    1L -> "明天"
+    else -> "$days 天"
 }
 
 @Composable
@@ -275,10 +284,10 @@ private fun HomeGpaTile(label: String, gpa: Double?, target: Double, modifier: M
 
 @Composable
 internal fun ScheduleScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
-    val exam = model.scheduleExamTab || !data.timetableEnabled
+    val exam = model.scheduleExamTab
     val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val choices: @Composable () -> Unit = {
-        if (data.timetableEnabled) ChoiceBar(listOf("课表", "考表"), if (exam) 1 else 0) { model.scheduleExamTab = it == 1 }
+        ChoiceBar(listOf("课表", "考表"), if (exam) 1 else 0) { model.scheduleExamTab = it == 1 }
     }
     state.SaveableStateProvider(exam) {
         if (exam) ExamsScreen(data, open, switchSchedule = choices)
@@ -295,49 +304,99 @@ internal fun ExamsScreen(
 ) {
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
     var pick by rememberSaveable { mutableStateOf(false) }
+    var expandPast by rememberSaveable(choice) { mutableStateOf(false) }
     val schedule = data.exams.firstOrNull { it.id == choice } ?: data.exams.firstOrNull()
-    val now = LocalDateTime.now(campusZone)
+    val now by produceState(LocalDateTime.now(campusZone)) {
+        while (true) {
+            delay(30_000)
+            value = LocalDateTime.now(campusZone)
+        }
+    }
+    val today = now.toLocalDate()
     val exams = schedule?.exams.orEmpty().sortedBy { it.start ?: LocalDateTime.MAX }
     val upcoming = exams.filter { it.end?.isAfter(now) == true }
     val past = exams.filter { it.end?.let { end -> end <= now } == true }
     val pending = exams.filter { it.start == null }
-    Screen("考表", back) { padding ->
-        Content(padding) {
+    ToolkitScreen("考表", back, actions = {
+        if (schedule != null) IconButton(onClick = { open(Destination.CaptureExams) }) { Icon(Icons.Rounded.Sync, "同步考表") }
+    }) { padding ->
+        Content(padding, modifier = Modifier.testTag("考表内容")) {
             item { switchSchedule() }
             if (schedule == null) item {
-                EmptyContent("暂无考表", "同步教务数据后，可查看考试时间与地点。") {
+                EmptyStateCard("暂无考表", "同步后可查看考试时间与地点。", Icons.Rounded.CalendarMonth) {
                     Button(onClick = { open(Destination.CaptureExams) }) { Text("同步考表") }
                 }
             } else {
                 item {
-                    Section(schedule.label) {
-                        Metric("最近同步", instantLabel(schedule.checkedAt))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { open(Destination.CaptureExams) }) { Text("同步考表") }
-                            if (data.exams.size > 1) TextButton(onClick = { pick = true }) { Text("切换学期") }
+                    ToolkitCard(onClick = if (data.exams.size > 1) ({ pick = true }) else null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(schedule.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            if (data.exams.size > 1) Icon(Icons.Rounded.KeyboardArrowDown, "切换考表学期")
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            StatusPill("即将 ${upcoming.size} 场", Meaning.Info)
+                            StatusPill("已结束 ${past.size} 场")
+                            Text("同步于 ${instantLabel(schedule.checkedAt)}", Modifier.align(Alignment.CenterVertically),
+                                style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
                 if (exams.isEmpty()) item { Text("本学期暂无考试安排") }
-                for ((label, rows) in listOf("即将考试" to upcoming, "时间待定" to pending, "已结束" to past)) {
+                for ((label, rows) in listOf("即将考试" to upcoming, "时间待定" to pending)) {
                     if (rows.isEmpty()) continue
                     item { Heading(label) }
                     items(rows.size) { index ->
-                        val entry = rows[index]
-                        Section(entry.name) {
-                            Metric("考试时间", entry.time.ifBlank { "待定" })
-                            Metric("考试地点", entry.location.ifBlank { "待定" })
-                            if (entry.method.isNotBlank()) Metric("考试方式", entry.method)
-                            if (entry.examName.isNotBlank()) Metric("考试名称", entry.examName)
-                            if (entry.note.isNotBlank()) Metric("备注", entry.note)
+                        ExamCard(rows[index], today)
+                    }
+                }
+                if (past.isNotEmpty()) {
+                    item {
+                        TextButton(onClick = { expandPast = !expandPast }) {
+                            Text("已结束 · ${past.size} 场")
+                            Icon(if (expandPast) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                if (expandPast) "收起已结束考试" else "展开已结束考试")
                         }
                     }
+                    if (expandPast) items(past.size) { index -> ExamCard(past[past.lastIndex - index], today, ended = true) }
                 }
             }
         }
     }
-    if (pick) PickerDialog("切换考表学期", data.exams, ExamSchedule::label, { pick = false }) {
+    if (pick) ToolkitPickerSheet("切换考表学期", data.exams, ExamSchedule::label, { pick = false }, current = schedule) {
         choice = it.id
         pick = false
+    }
+}
+
+@Composable
+private fun ExamCard(exam: Exam, today: LocalDate, ended: Boolean = false) {
+    val start = exam.start
+    val days = start?.let { ChronoUnit.DAYS.between(today, it.toLocalDate()).coerceAtLeast(0) }
+    val tone = when (days) {
+        null -> Meaning.Neutral
+        0L -> Meaning.Danger
+        in 1L..3L -> Meaning.Warning
+        else -> Meaning.Info
+    }
+    ToolkitCard(Modifier.alpha(if (ended) 0.72f else 1f)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(exam.name, style = MaterialTheme.typography.titleMedium)
+                if (exam.method.isNotBlank()) StatusPill(exam.method, Meaning.Neutral)
+                if (exam.examName.isNotBlank()) Text(exam.examName, style = MaterialTheme.typography.labelMedium)
+                if (start != null) IconLine(Icons.Rounded.AccessTime, "${relativeDate(start, today)}–${exam.end?.format(shortTime).orEmpty()}")
+                IconLine(Icons.Rounded.LocationOn, exam.location.ifBlank { "考场待定" })
+            }
+            if (!ended && days != null) {
+                val colors = tone.colors()
+                Surface(shape = MaterialTheme.shapes.small, color = colors.container, contentColor = colors.onContainer) {
+                    Text(examCountdown(days), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleSmall)
+                }
+            } else if (!ended) StatusPill("时间待定")
+        }
+        if (exam.note.isNotBlank()) Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            IconLine(Icons.AutoMirrored.Rounded.Notes, exam.note, Modifier.fillMaxWidth().padding(10.dp))
+        }
     }
 }

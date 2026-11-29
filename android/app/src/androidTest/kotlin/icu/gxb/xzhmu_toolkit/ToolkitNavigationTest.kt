@@ -25,6 +25,7 @@ class ToolkitNavigationTest {
         compose.onNodeWithText("目标分析").performClick()
         compose.onNodeWithText("采集教学计划").assertIsDisplayed()
         compose.onNodeWithText("日程").performClick()
+        compose.onNode(hasText("课表") and hasClickAction()).assertIsSelected()
         compose.onNode(hasText("考表") and hasClickAction()).performClick()
         compose.onNodeWithText("同步考表").assertIsDisplayed()
         compose.onNode(hasText("学业") and hasClickAction()).performClick()
