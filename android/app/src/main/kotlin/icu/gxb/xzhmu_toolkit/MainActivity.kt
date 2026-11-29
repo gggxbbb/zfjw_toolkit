@@ -92,6 +92,12 @@ class MainActivity : ComponentActivity() {
                     awaitCancellation()
                 }
             }
+            LaunchedEffect(model) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    model.refreshDormElectricityOnOpen()
+                    awaitCancellation()
+                }
+            }
             ToolkitTheme(dynamicColor = model.data?.dynamicColorEnabled ?: true) {
                 ToolkitApp(model)
             }
@@ -116,9 +122,13 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         private set
     var pendingSync by mutableStateOf<PendingSyncReview?>(null)
         private set
+    var dormRefreshing by mutableStateOf(false)
+        private set
     private val startupSyncScheduler = StartupSyncScheduler()
+    private val dormRefreshScheduler = DormRefreshScheduler()
     private var headless: HeadlessCapture? = null
     private var backgroundJob: Job? = null
+    private var dormRefreshJob: Job? = null
     private var foregroundCaptures = 0
 
     private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
@@ -186,6 +196,32 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                 backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = listOf("静默同步失败，请重试"))
             } finally {
                 if (headless === runner) headless = null
+            }
+        }
+    }
+
+    fun refreshDormElectricityOnOpen() {
+        val history = ElectricityHistory(getApplication())
+        val shouldRun = dormRefreshScheduler.shouldRefresh(
+            configured = history.isConfigured,
+            policy = history.autoRefreshPolicy,
+            lastReadingTime = history.snapshot().latest?.time ?: 0L,
+            nowMillis = System.currentTimeMillis(),
+            elapsedMillis = SystemClock.elapsedRealtime(),
+            inFlight = dormRefreshing,
+        )
+        if (shouldRun) refreshDormElectricityNow()
+    }
+
+    fun refreshDormElectricityNow(onFinished: ((Result<DormQueryResult>) -> Unit)? = null) {
+        if (dormRefreshing) return
+        dormRefreshing = true
+        dormRefreshJob = viewModelScope.launch {
+            try {
+                val result = refreshDormElectricity(ElectricityHistory(getApplication()))
+                onFinished?.invoke(result)
+            } finally {
+                dormRefreshing = false
             }
         }
     }
@@ -447,7 +483,9 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.Sync.name) { CaptureScreen(null, model, back) }
                         composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
                         composable(Destination.SyncReview.name) { PendingCaptureReviewScreen(model, open, back) }
-                        composable(Destination.DormElectricity.name) { DormElectricitySettingsScreen(back) }
+                        composable(Destination.DormElectricity.name) {
+                            DormElectricitySettingsScreen(model.dormRefreshing, model::refreshDormElectricityNow, back)
+                        }
                     }
                     }
                 }

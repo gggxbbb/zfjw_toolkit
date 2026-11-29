@@ -8,6 +8,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 class DormElectricityUnitTest {
     @Test
@@ -125,5 +127,129 @@ class DormElectricityUnitTest {
         // Room target JSON round-trip
         val target = DormRoomTarget("3", "西校区", "32", "9号宿舍楼", "154", "4层", "412", "412房间")
         assertEquals(target, DormRoomTarget.fromJson(JSONObject(target.toJson().toString())))
+    }
+
+    @Test
+    fun parsesPageHistoryAndMonthDetailAndMergesDuplicates() {
+        val page = JSONObject(
+            """
+            {
+              "result": "0",
+              "roomverify": "3-32--154-412",
+              "modlist": [
+                {
+                  "accode": 51101,
+                  "odd": 382.49,
+                  "todayuse": 5.11,
+                  "collecdate": "2026-11-29 17:42:13",
+                  "modstatus": "一般送电",
+                  "weekuselist": [
+                    {"date": "11-23", "weekday": "星期一", "use": 7.22, "formatweek": {"time": 1795363200000}},
+                    {"date": "11-24", "weekday": "星期二", "use": 8.12, "formatweek": {"time": 1795449600000}},
+                    {"date": "11-25", "weekday": "星期三", "use": 8.13, "formatweek": {"time": 1795536000000}},
+                    {"date": "11-26", "weekday": "星期四", "use": 8.24, "formatweek": {"time": 1795622400000}},
+                    {"date": "11-27", "weekday": "星期五", "use": 9.13, "formatweek": {"time": 1795708800000}},
+                    {"date": "11-28", "weekday": "星期六", "use": 9.21, "formatweek": {"time": 1795795200000}},
+                    {"date": "11-29", "weekday": "星期日", "use": 5.11, "formatweek": {"time": 1795881600000}}
+                  ],
+                  "monthuselist": [
+                    {"monthuse": 6.5, "yearmonth": "2026.09"},
+                    {"monthuse": 46.16, "yearmonth": "2026.10"},
+                    {"monthuse": 42.36, "yearmonth": "2026.10"},
+                    {"monthuse": 233.44, "yearmonth": "2026.11"}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val details = parseDormPageDetails(page)
+        assertEquals("51101", details.meterType)
+        assertEquals(382.49, details.balance, 0.0001)
+        assertEquals(5.11, details.todayUse!!, 0.0001)
+        assertEquals("2026-11-29 17:42:13", details.collectedAt)
+        assertEquals("一般送电", details.meterStatus)
+        assertEquals(7, details.weeklyUsage.size)
+        assertEquals(listOf("2026-09", "2026-10", "2026-11"), details.monthlyUsage.map { it.yearMonth })
+        assertEquals(88.52, details.monthlyUsage[1].use, 0.0001)
+
+        val monthDetail = parseDormMonthDetail(
+            JSONObject(
+                """
+                {
+                  "result": "0",
+                  "yearmonth": "2026-10",
+                  "monthuse": "88.52",
+                  "dayuselist": [
+                    {"date": "2026-10-28", "dayuse": 8.0},
+                    {"date": "2026-10-27", "dayuse": 2.21},
+                    {"date": "2026-10-27", "dayuse": 6.23}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals("2026-10", monthDetail.yearMonth)
+        assertEquals(88.52, monthDetail.monthUse, 0.0001)
+        assertEquals(2, monthDetail.days.size)
+        assertEquals("2026-10-28", monthDetail.days[0].date)
+        assertEquals("2026-10-27", monthDetail.days[1].date)
+        assertEquals(8.44, monthDetail.days[1].use, 0.0001)
+    }
+
+    @Test
+    fun prefersServerWeeklyUsageExcludingReferenceDayAndHandlesZeroDays() {
+        fun millis(date: String) = LocalDate.parse(date).atStartOfDay(campusZone).toInstant().toEpochMilli()
+        val refDate = LocalDate.of(2026, 11, 29)
+        val weekly = listOf(
+            DormDailyUsage("11-23", "星期一", 7.22, millis("2026-11-23")),
+            DormDailyUsage("11-24", "星期二", 8.12, millis("2026-11-24")),
+            DormDailyUsage("11-25", "星期三", 8.13, millis("2026-11-25")),
+            DormDailyUsage("11-26", "星期四", 8.24, millis("2026-11-26")),
+            DormDailyUsage("11-27", "星期五", 9.13, millis("2026-11-27")),
+            DormDailyUsage("11-28", "星期六", 9.21, millis("2026-11-28")),
+            DormDailyUsage("11-29", "星期日", 5.11, millis("2026-11-29")),
+        )
+        val singleReading = listOf(ElectricityReading(LocalDate.of(2026, 11, 29).atTime(17, 42).toInstant(ZoneOffset.ofHours(8)).toEpochMilli(), 382.49))
+        val expectedDaily = (7.22 + 8.12 + 8.13 + 8.24 + 9.13 + 9.21) / 6.0
+        assertEquals(expectedDaily, electricityDailyUsage(singleReading, weekly, refDate)!!, 0.0001)
+        assertEquals(382.49 / expectedDaily, electricityDays(singleReading, weekly, refDate)!!, 0.0001)
+
+        // Leading zero usage days are trimmed before averaging
+        val withZeros = listOf(
+            DormDailyUsage("11-25", "星期三", 0.0),
+            DormDailyUsage("11-26", "星期四", 0.0),
+            DormDailyUsage("11-27", "星期五", 6.0),
+            DormDailyUsage("11-28", "星期六", 8.0),
+            DormDailyUsage("11-29", "星期日", 1.0),
+        )
+        assertEquals(7.0, serverDailyUsage(withZeros, refDate)!!, 0.0001)
+
+        // Falls back to reading history when server weekly usage has no completed positive days
+        val day = 86_400_000L
+        val readings = listOf(ElectricityReading(1 * day, 20.0), ElectricityReading(3 * day, 12.0))
+        assertEquals(4.0, electricityDailyUsage(readings, listOf(DormDailyUsage("11-29", "星期日", 1.0)), refDate)!!, 0.0001)
+    }
+
+    @Test
+    fun evaluatesIndependentDormAutoRefreshPolicy() {
+        val scheduler = DormRefreshScheduler()
+        assertEquals(DormAutoRefreshPolicy.EveryOpen, DormAutoRefreshPolicy.fromKey(null))
+        assertEquals(DormAutoRefreshPolicy.EveryOpen, DormAutoRefreshPolicy.fromKey("unknown"))
+
+        assertFalse(scheduler.shouldRefresh(configured = false, policy = DormAutoRefreshPolicy.EveryOpen, lastReadingTime = 0L, nowMillis = 10_000L, elapsedMillis = 5_000L, inFlight = false))
+        assertFalse(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.ManualOnly, lastReadingTime = 0L, nowMillis = 10_000L, elapsedMillis = 5_000L, inFlight = false))
+        assertFalse(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.EveryOpen, lastReadingTime = 0L, nowMillis = 10_000L, elapsedMillis = 5_000L, inFlight = true))
+
+        // First open triggers
+        assertTrue(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.EveryOpen, lastReadingTime = 9_500L, nowMillis = 10_000L, elapsedMillis = 5_000L, inFlight = false))
+        // Debounced within 2s
+        assertFalse(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.EveryOpen, lastReadingTime = 9_500L, nowMillis = 11_000L, elapsedMillis = 6_000L, inFlight = false))
+        // Interval30m blocks when < 30m since last reading
+        assertFalse(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.Interval30m, lastReadingTime = 10_000L, nowMillis = 10_000L + 10 * 60_000L, elapsedMillis = 20_000L, inFlight = false))
+        // Interval30m triggers once >= 30m elapsed
+        assertTrue(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.Interval30m, lastReadingTime = 10_000L, nowMillis = 10_000L + autoRefreshIntervalMillis, elapsedMillis = 30_000L, inFlight = false))
+        // EveryOpen triggers immediately after debounce regardless of recent reading
+        assertTrue(scheduler.shouldRefresh(configured = true, policy = DormAutoRefreshPolicy.EveryOpen, lastReadingTime = 39_000L, nowMillis = 40_000L, elapsedMillis = 33_000L, inFlight = false))
     }
 }

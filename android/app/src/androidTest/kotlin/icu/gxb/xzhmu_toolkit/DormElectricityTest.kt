@@ -11,8 +11,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.temporal.TemporalAdjusters
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -28,6 +34,7 @@ class DormElectricityTest {
         val now = System.currentTimeMillis()
         val day = 86_400_000L
         history.saveAccount(DormAccount("1000058", "202302010410"))
+        history.setAutoRefreshPolicy(DormAutoRefreshPolicy.ManualOnly)
         history.setThreshold(10.0)
         history.setMinDays(3.0)
         val meter = DormMeter("202302010410", "1000058", "西校区_9号宿舍楼_4层_412房间", "51101")
@@ -55,6 +62,94 @@ class DormElectricityTest {
         compose.onNodeWithText("低电量提醒阈值（度，0 为关闭）").performClick().performTextReplacement("15")
         compose.onNodeWithText("保存预警设置").performScrollTo().performClick()
         assertEquals(15.0, history.threshold, 0.0001)
+    }
+
+    @Test
+    fun showsRefreshPolicyAndHistoricalUsageInSettings() = withSampleCampusIfReviewing {
+        withElectricityPrefs { history ->
+            history.saveAccount(DormAccount("1000058", "202302010410"))
+            val meter = DormMeter("202302010410", "1000058", "西校区_9号宿舍楼_4层_412房间", "51101")
+            val details = DormPageDetails(
+                meterType = "51101",
+                balance = 382.49,
+                todayUse = 5.11,
+                collectedAt = "2026-11-29 17:42:13",
+                meterStatus = "一般送电",
+                weeklyUsage = listOf(
+                    DormDailyUsage("11-23", "星期一", 7.22),
+                    DormDailyUsage("11-24", "星期二", 8.12),
+                    DormDailyUsage("11-25", "星期三", 8.13),
+                    DormDailyUsage("11-26", "星期四", 8.24),
+                    DormDailyUsage("11-27", "星期五", 9.13),
+                    DormDailyUsage("11-28", "星期六", 9.21),
+                    DormDailyUsage("11-29", "星期日", 5.11),
+                ),
+                monthlyUsage = listOf(
+                    DormMonthlyUsage("2026-10", 88.52),
+                    DormMonthlyUsage("2026-11", 233.44),
+                ),
+            )
+            history.record(meter, ElectricityReading(1795945333000L, 382.49), details = details, roomVerify = "3-32--154-412")
+            assertEquals(DormAutoRefreshPolicy.EveryOpen, history.autoRefreshPolicy)
+
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("382.49 度")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            captureReviewScreen("dorm-home-unified")
+            compose.onNodeWithContentDescription("宿舍电量设置").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("自动刷新策略")).fetchSemanticsNodes().isNotEmpty() }
+
+            compose.onNodeWithTag("宿舍电量设置内容").performScrollToNode(hasText("每次打开自动刷新"))
+            compose.onNodeWithText("每次打开自动刷新").assertIsDisplayed()
+            compose.onNodeWithText("切换刷新策略").performScrollTo().performClick()
+            compose.onNodeWithText("每 30 分钟自动刷新").performClick()
+            assertEquals(DormAutoRefreshPolicy.Interval30m, history.autoRefreshPolicy)
+
+            compose.onNodeWithTag("宿舍电量设置内容").performScrollToNode(hasText("近 7 日用电"))
+            compose.onNodeWithText("近 7 日用电").assertIsDisplayed()
+            compose.waitForIdle()
+            captureReviewScreen("dorm-settings-chart")
+            compose.onNodeWithTag("宿舍电量设置内容").performScrollToNode(hasText("月度用电统计"))
+            compose.onNodeWithText("2026年11月").assertIsDisplayed()
+            compose.waitForIdle()
+            captureReviewScreen("dorm-settings-months")
+        }
+    }
+
+    private fun withSampleCampusIfReviewing(block: () -> Unit) {
+        if (InstrumentationRegistry.getArguments().getString("reviewScreenshots") != "true") {
+            block()
+            return
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = ToolkitDatabase.open(context)
+        try {
+            val store = ToolkitStore(database)
+            val before = runBlocking { store.exportBackup() }
+            try {
+                val now = LocalDateTime.now(campusZone)
+                val monday = now.toLocalDate().minusWeeks(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                val day = now.dayOfWeek.value
+                val session = ClassSession("内科学", 2, day, 1, 13, TeachingType.values[0], "王倩", "徐州市中心医院", true)
+                val stamp = Instant.now().epochSecond
+                val examDate = now.toLocalDate().plusDays(3)
+                runBlocking {
+                    database.dao().putTerms(listOf(StoredTerm("2026-1", "2026-2027 学年第一学期", monday.toEpochDay(), 8, stamp)))
+                    database.dao().insertVersions(listOf(StoredTimetable("review", "2026-1", stamp, listOf(session))))
+                    store.saveExams(ExamCapture("2026-1", "2026-2027 学年第一学期", listOf(
+                        Exam("EX1", "危重病医学", "$examDate (09:00-11:00)", "主校区教学楼", "主校区", "期末考试", "", "闭卷"),
+                    )))
+                }
+                compose.runOnUiThread {
+                    ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh()
+                }
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText("最近一场考试")).fetchSemanticsNodes().isNotEmpty() }
+                block()
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
     }
 
     @Test
