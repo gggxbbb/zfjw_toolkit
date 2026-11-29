@@ -1,0 +1,96 @@
+package icu.gxb.xzhmu_toolkit
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
+import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
+import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberShapeComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
+import com.patrykandpatrick.vico.compose.common.fill
+import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
+import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
+import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
+import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
+import com.patrykandpatrick.vico.core.cartesian.decoration.HorizontalLine
+import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
+import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+
+private val academicYear = Regex("(\\d{4}).*第([12一二])学期")
+
+internal fun shortSemester(label: String): String {
+    val (year, term) = academicYear.find(label)?.destructured ?: return label
+    return when (term) {
+        "1", "一" -> "${year.takeLast(2)}秋"
+        else -> "${(year.toInt() + 1).toString().takeLast(2)}春"
+    }
+}
+
+@Composable
+internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
+    val producer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(points) {
+        producer.runTransaction { lineSeries { series(y = points.map { it.second }) } }
+    }
+    val scheme = MaterialTheme.colorScheme
+    val color = scheme.primary
+    val referenceColor = Meaning.Info.colors().accent
+    val axisLabel = rememberTextComponent(color = scheme.onSurfaceVariant, textSize = 11.sp)
+    val point = rememberShapeComponent(fill(color), CorneredShape.Pill, strokeFill = fill(scheme.surface), strokeThickness = 1.dp)
+    val guideline = rememberLineComponent(fill(scheme.outlineVariant), thickness = 1.dp)
+    val line = rememberLineComponent(fill(referenceColor), thickness = 1.dp)
+    val decorations = remember(target, line, axisLabel) {
+        listOf(HorizontalLine({ target }, line, axisLabel, { "目标 ${display(target)}" }))
+    }
+    val range = remember(points, target) {
+        CartesianLayerRangeProvider.fixed(
+            minY = minOf(0.0, points.minOf { it.second }),
+            maxY = maxOf(5.0, target, points.maxOf { it.second }),
+        )
+    }
+    val gradient = remember(color) {
+        LineCartesianLayer.AreaFill.single(fill(ShaderProvider.verticalGradient(color.copy(alpha = 0.28f).toArgb(), Color.Transparent.toArgb())))
+    }
+    val markerLabel = rememberTextComponent(color = scheme.onSurface, textSize = 12.sp)
+    ProvideVicoTheme(rememberM3VicoTheme()) {
+        val series = LineCartesianLayer.rememberLine(
+            fill = LineCartesianLayer.LineFill.single(fill(color)), areaFill = gradient,
+            pointProvider = LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(point, 7f)),
+            pointConnector = LineCartesianLayer.PointConnector.cubic(),
+        )
+        CartesianChartHost(
+            rememberCartesianChart(
+                rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(series), pointSpacing = 42.dp, rangeProvider = range),
+                startAxis = VerticalAxis.rememberStart(label = axisLabel),
+                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, valueFormatter = { _, value, _ ->
+                    points.getOrNull(value.toInt())?.first?.let(::shortSemester).orEmpty()
+                }),
+                marker = rememberDefaultCartesianMarker(markerLabel, guideline = guideline, indicator = { point }),
+                decorations = decorations,
+            ), producer,
+            Modifier.fillMaxWidth().height(190.dp).semantics { contentDescription = "按学期排列的 GPA 趋势图，目标 ${display(target)}" },
+            scrollState = rememberVicoScrollState(scrollEnabled = points.size > 6),
+        )
+    }
+}

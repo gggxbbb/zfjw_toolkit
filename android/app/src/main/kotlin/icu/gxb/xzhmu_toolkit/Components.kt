@@ -139,11 +139,12 @@ internal fun Content(
     padding: PaddingValues,
     maxWidth: Dp = 840.dp,
     bottomSpacing: Dp = 24.dp,
+    modifier: Modifier = Modifier,
     items: LazyListScope.() -> Unit,
 ) {
     Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth(),
+            modifier = modifier.widthIn(max = maxWidth).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomSpacing),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = items,
