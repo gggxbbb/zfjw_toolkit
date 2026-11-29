@@ -1,11 +1,8 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -16,9 +13,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Assessment
@@ -40,7 +34,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,13 +51,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showHiddenGrades: () -> Unit) {
-    val focus = LocalFocusManager.current
     ToolkitScreen("成绩", actions = {
-        FilterChip(model.gradeTrial, {
-            focus.clearFocus()
-            if (model.gradeTrial) model.finishGradeTrial() else model.startGradeTrial()
-        }, label = { Text("试算") }, enabled = data.stats?.rows?.isNotEmpty() == true || data.plan?.courses?.isNotEmpty() == true,
-            modifier = Modifier.semantics { contentDescription = if (model.gradeTrial) "退出试算" else "开启试算" })
         IconButton(onClick = { open(Destination.CaptureGrades) }) {
             Icon(Icons.Rounded.Download, "采集或导入成绩")
         }
@@ -77,17 +64,13 @@ private fun GradesScreen(
 ) {
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var trialQuery by rememberSaveable { mutableStateOf("") }
     var failingOnly by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     var plansExpanded by rememberSaveable { mutableStateOf(false) }
-    var trialCourse by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<CourseRecord?>(null) }
     var correcting by remember { mutableStateOf(false) }
     var hiding by remember { mutableStateOf(false) }
-    val trial = model.gradeTrial
     val focus = LocalFocusManager.current
-    val state = rememberLazyListState()
     val stats = remember(data.stats) { data.stats ?: computeStats(emptyList()) }
     val planned = remember(data.plan, stats) {
         val existing = stats.rows + stats.exempt
@@ -95,16 +78,13 @@ private fun GradesScreen(
         val names = existing.map(CourseRecord::name).toSet()
         data.plan?.courses.orEmpty().filter { it.key !in keys && it.name !in names }.distinctBy(PlannedCourse::key)
     }
-    val simulated = remember(stats, model.trialScores, planned) { simulateGrades(stats, model.trialScores, planned) }
     val semesters = remember(stats, degreeOnly) { stats.semesters(degreeOnly).toMap() }
     val realSemesters = remember(stats) { stats.semesters(false).toMap() }
-    val search = if (trial) trialQuery else query
-    val matchingTerm = search.trim()
-    val filtering = matchingTerm.isNotEmpty() || degreeOnly || (failingOnly && !trial)
-    val records = remember(data.grades, stats, degreeOnly, failingOnly, matchingTerm, trial) {
-        val source = if (trial) stats.rows else data.grades
-        source.filter {
-            (!degreeOnly || it.degree) && (trial || !failingOnly || (!it.exempt && !it.passed)) &&
+    val matchingTerm = query.trim()
+    val filtering = matchingTerm.isNotEmpty() || degreeOnly || failingOnly
+    val records = remember(data.grades, degreeOnly, failingOnly, matchingTerm) {
+        data.grades.filter {
+            (!degreeOnly || it.degree) && (!failingOnly || (!it.exempt && !it.passed)) &&
                 (it.name.contains(matchingTerm, ignoreCase = true) || it.key.contains(matchingTerm, ignoreCase = true))
         }.sortedByDescending(CourseRecord::semesterOrder).groupBy(CourseRecord::semester)
     }
@@ -113,49 +93,35 @@ private fun GradesScreen(
             (it.name.contains(matchingTerm, true) || it.key.contains(matchingTerm, true)) }
     }
     val changeScope = { degreeOnly = !degreeOnly }
-    LaunchedEffect(trial) {
-        if (trial) state.scrollToItem(0)
-        else { trialCourse = null; trialQuery = "" }
-    }
     BoxWithConstraints {
         val twoColumns = maxWidth >= 760.dp
-        Content(padding, maxWidth = 1120.dp, modifier = Modifier.testTag("成绩内容"), state = state) {
-            if (trial) stickyHeader(key = "trial-gpa") { TrialGpaSummary(stats, simulated, data.goals) }
-            else {
-                if (data.stats == null) item(key = "empty-grades") {
-                    EmptyStateCard("暂无成绩", "采集成绩后可查看绩点、学分和学期趋势。", Icons.Rounded.Assessment) {
-                        Button(onClick = { open(Destination.CaptureGrades) }) { Text("采集成绩") }
-                    }
-                }
-                item(key = "gpa-hero") { GpaHero(data, stats, degreeOnly, twoColumns, changeScope, open) }
-                if (data.stats != null) {
-                    val chart: @Composable () -> Unit = { GradeTrend(semesters, data.goals, degreeOnly, changeScope) }
-                    val distribution: @Composable () -> Unit = {
-                        Distribution(if (degreeOnly) stats.degree.distribution else stats.all.distribution, degreeOnly, changeScope)
-                    }
-                    if (twoColumns) item(key = "wide-analytics") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) { GradeOverview(stats, data.gradeHistory.firstOrNull()) }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { chart(); distribution() }
-                        }
-                    } else {
-                        item(key = "overview") { GradeOverview(stats, data.gradeHistory.firstOrNull()) }
-                        item(key = "trend") { chart() }
-                        item(key = "distribution") { distribution() }
-                    }
+        Content(padding, maxWidth = 1120.dp, modifier = Modifier.testTag("成绩内容")) {
+            if (data.stats == null) item(key = "empty-grades") {
+                EmptyStateCard("暂无成绩", "采集成绩后可查看绩点、学分和学期趋势。", Icons.Rounded.Assessment) {
+                    Button(onClick = { open(Destination.CaptureGrades) }) { Text("采集成绩") }
                 }
             }
-            if (trial && data.plan != null) {
-                item(key = "planned-trial") { PendingPlanHeading(pending, true) }
-                items(pending.size, key = { "planned-${pending[it].key}" }) { index ->
-                    val course = pending[index]
-                    TrialCourse(course.key, course.name, null, course.credits, trialCourse, model) { trialCourse = it }
+            item(key = "gpa-hero") { GpaHero(data, stats, degreeOnly, twoColumns, changeScope, open) }
+            if (data.stats != null) {
+                val chart: @Composable () -> Unit = { GradeTrend(semesters, data.goals, degreeOnly, changeScope) }
+                val distribution: @Composable () -> Unit = {
+                    Distribution(if (degreeOnly) stats.degree.distribution else stats.all.distribution, degreeOnly, changeScope)
+                }
+                if (twoColumns) item(key = "wide-analytics") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) { GradeOverview(stats, data.gradeHistory.firstOrNull()) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { chart(); distribution() }
+                    }
+                } else {
+                    item(key = "overview") { GradeOverview(stats, data.gradeHistory.firstOrNull()) }
+                    item(key = "trend") { chart() }
+                    item(key = "distribution") { distribution() }
                 }
             }
             item(key = "filters") {
-                GradeSectionHeading(if (trial) "已修课程" else "单科成绩明细", degreeOnly, changeScope)
-                InputField("搜索课程名称或编号", search, { if (trial) trialQuery = it else query = it })
-                if (!trial) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                GradeSectionHeading("单科成绩明细", degreeOnly, changeScope)
+                InputField("搜索课程名称或编号", query, { query = it })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChip(failingOnly, { failingOnly = !failingOnly }, { Text("不及格") }, modifier = Modifier.semantics {
                         contentDescription = "仅看不及格课程"
                     })
@@ -164,7 +130,7 @@ private fun GradesScreen(
                     if (data.plan == null) TextButton(onClick = { open(Destination.ManagePlan) }) { Text("管理教学计划") }
                 }
             }
-            if (!trial && data.plan != null) {
+            if (data.plan != null) {
                 item(key = "planned") { PendingPlanHeading(pending, plansExpanded) { plansExpanded = !plansExpanded } }
                 if (plansExpanded) items(pending.size, key = { "planned-${pending[it].key}" }) { index ->
                     val course = pending[index]
@@ -185,13 +151,12 @@ private fun GradesScreen(
                 }
                 if (isExpanded) items(entries.size) { index ->
                     val record = entries[index]
-                    if (trial) TrialCourse(record.key, record.name, record.score, record.credit, trialCourse, model) { trialCourse = it }
-                    else GradeRecordRow(record) { focus.clearFocus(); selected = record }
+                    GradeRecordRow(record) { focus.clearFocus(); selected = record }
                 }
             }
-            if (!trial && stats.failing.isNotEmpty()) item { GradeWarnings("不及格课程", stats.failing, Meaning.Danger, Icons.Rounded.ErrorOutline) }
-            if (!trial && stats.suspicious.isNotEmpty()) item { GradeWarnings("疑似异常成绩", stats.suspicious, Meaning.Warning, Icons.Rounded.WarningAmber) }
-            if (!trial && stats.exempt.isNotEmpty()) item { GradeWarnings("免修课程", stats.exempt, Meaning.Info, Icons.Rounded.Info) }
+            if (stats.failing.isNotEmpty()) item { GradeWarnings("不及格课程", stats.failing, Meaning.Danger, Icons.Rounded.ErrorOutline) }
+            if (stats.suspicious.isNotEmpty()) item { GradeWarnings("疑似异常成绩", stats.suspicious, Meaning.Warning, Icons.Rounded.WarningAmber) }
+            if (stats.exempt.isNotEmpty()) item { GradeWarnings("免修课程", stats.exempt, Meaning.Info, Icons.Rounded.Info) }
         }
     }
     selected?.let { record ->
@@ -304,11 +269,6 @@ private fun GradeTrend(semesters: Map<String, GradeAggregate>, goals: Map<Goal, 
         val points = semesters.mapNotNull { (label, totals) -> totals.gpa?.let { label to it } }
         if (points.isNotEmpty()) SemesterChart(points, target)
         else Text("暂无学期数据")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((semester, totals) in semesters) {
-                StatusPill("${shortSemester(semester)} · ${display(totals.gpa)} GPA", Meaning.Info)
-            }
-        }
     }
 }
 
@@ -323,37 +283,10 @@ private fun GradeSectionHeading(title: String, degreeOnly: Boolean, toggle: () -
 }
 
 @Composable
-private fun PendingPlanHeading(courses: List<PlannedCourse>, expanded: Boolean, toggle: (() -> Unit)? = null) {
+private fun PendingPlanHeading(courses: List<PlannedCourse>, expanded: Boolean, toggle: () -> Unit) {
     ToolkitCard(onClick = toggle) {
-        if (toggle == null) Text("待修培养方案", style = MaterialTheme.typography.titleMedium)
-        else ExpandHeading("待修培养方案", expanded)
+        ExpandHeading("待修培养方案", expanded)
         Text("${courses.size} 门 · ${display(courses.sumOf(PlannedCourse::credits), 1)} 学分", style = MaterialTheme.typography.labelMedium)
-    }
-}
-
-@Composable
-private fun TrialCourse(
-    key: String, name: String, original: Double?, credits: Double?, opened: String?, model: ToolkitModel, select: (String?) -> Unit,
-) {
-    val score = model.trialScores[key]
-    val expanded = opened == key
-    val slider = "${name}拟定分数"
-    ToolkitCard {
-        Row(Modifier.fillMaxWidth().clickable { select(if (expanded) null else key) }
-            .semantics { contentDescription = if (expanded) "收起${name}试算" else "展开${name}试算" },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (score != null) Box(Modifier.width(3.dp).height(34.dp).background(MaterialTheme.colorScheme.primary))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(name, style = MaterialTheme.typography.titleMedium)
-                Text(if (score == null) "${display(credits, 1)} 学分" else "${display(original, 0)} → ${display(score, 0)}",
-                    style = MaterialTheme.typography.labelMedium)
-            }
-            Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
-        }
-        if (expanded) {
-            ScoreSlider(slider, (score ?: original ?: 80.0).coerceIn(0.0, 100.0).toFloat(), 100f,
-                listOf(60f, 75f, 85f, 95f), 0) { model.setTrialScore(key, it.toDouble()) }
-        }
     }
 }
 

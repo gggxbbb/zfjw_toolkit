@@ -27,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -104,33 +103,7 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
 }
 
 @Composable
-internal fun TrialGpaSummary(stats: GradeStats, simulated: Pair<GradeAggregate, GradeAggregate>, goals: Map<Goal, Double>) {
-    Surface(Modifier.fillMaxWidth().testTag("试算 GPA"), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TrialGpa("总 GPA", stats.all.gpa, simulated.first.gpa, goals.getValue(Goal.TotalTarget), Modifier.weight(1f))
-            TrialGpa("学位 GPA", stats.degree.gpa, simulated.second.gpa, goals.getValue(Goal.DegreeTarget), Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun TrialGpa(label: String, before: Double?, after: Double?, target: Double, modifier: Modifier) {
-    val comparison = "${display(before)} → ${display(after)}"
-    val difference = before?.let { gpaDifference(after, it) }
-    Column(modifier.semantics { contentDescription = "试算$label，$comparison" }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        AnimatedNumericText(comparison, MaterialTheme.typography.titleMedium)
-        if (after != null) {
-            val color = if (after >= target) Meaning.Success else Meaning.Warning
-            Text(listOfNotNull(difference, "目标 ${display(target)}").joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall, color = color.colors().accent)
-        }
-    }
-}
-
-@Composable
-internal fun ScoreSlider(label: String, value: Float, max: Float, presets: List<Float>, digits: Int, onChange: (Float) -> Unit) {
+private fun ScoreSlider(label: String, value: Float, max: Float, presets: List<Float>, digits: Int, onChange: (Float) -> Unit) {
     val haptic = LocalHapticFeedback.current
     Slider(value, onChange, valueRange = 0f..max,
         onValueChangeFinished = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) },

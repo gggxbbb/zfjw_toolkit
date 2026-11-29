@@ -6,6 +6,16 @@ import org.junit.Test
 
 class TimetableLayoutTest {
     @Test
+    fun marksTheCurrentTimeWithinPeriodsAndAtTheirBoundaries() {
+        assertEquals(0f, timetableTimePosition(7 * 60f, 13), 0.0001f)
+        assertEquals(0.5f, timetableTimePosition(8 * 60f + 20, 13), 0.0001f)
+        assertEquals(1f, timetableTimePosition(8 * 60f + 45, 13), 0.0001f)
+        assertEquals(5f, timetableTimePosition(13 * 60f, 13), 0.0001f)
+        assertEquals(10f, timetableTimePosition(18 * 60f + 20, 13), 0.0001f)
+        assertEquals(13f, timetableTimePosition(22 * 60f, 13), 0.0001f)
+    }
+
+    @Test
     fun keepsCourseColorsInOrderAcrossWeeks() {
         val courses = (1..12).reversed().map { ClassSession("课程%02d".format(it), it, 1, 1, 2) }
         val order = courseColorOrder(courses + courses.first().copy(week = 2))

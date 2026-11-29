@@ -1,0 +1,13 @@
+{
+  "name": "xzhmu-toolkit-capture-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "free-jqgrid": "4.15.5",
+    "jquery": "3.7.1",
+    "jsdom": "26.1.0"
+  }
+}

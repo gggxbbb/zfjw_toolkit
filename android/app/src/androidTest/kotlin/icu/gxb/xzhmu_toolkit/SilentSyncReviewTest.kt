@@ -10,11 +10,42 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
 import java.time.Instant
 import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class SilentSyncReviewTest {
+    @Test
+    fun remembersTheConfirmedPlanIdentityInStorageAndBackup() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, ToolkitDatabase::class.java).build()
+        try {
+            val store = ToolkitStore(database)
+            val plan = parseTeachingPlan(jsonObject(
+                "programName" to "临床医学", "planId" to "PLAN-A/2026",
+                "courses" to JSONArray(listOf(jsonObject("kch" to "MED01", "kcmc" to "解剖学", "xf" to "4"))),
+            ))
+            assertEquals("PLAN-A/2026", plan.sourceId)
+            store.saveCapture(CaptureBatch(plan = plan.copy(sourceId = null)), null, null, 1)
+            val batch = CaptureBatch(plan = plan)
+            val now = Instant.now().epochSecond
+            val pending = checkNotNull(store.inspectSilentCapture(batch, now, emptyList()).pending)
+            assertNull(store.load().rawPlan?.sourceId)
+            store.savePendingSync(pending, null, 1)
+            assertEquals(plan, store.load().rawPlan)
+            assertNull(store.inspectSilentCapture(batch, now, emptyList()).pending)
+
+            val backup = BackupDocument.parse(store.exportBackup().encode())
+            store.saveCapture(CaptureBatch(plan = plan.copy(sourceId = "PLAN-B/2026")), null, null, 1)
+            assertEquals("PLAN-B/2026", store.load().rawPlan?.sourceId)
+            store.restoreBackup(store.previewBackup(backup), replace = true)
+            assertEquals("PLAN-A/2026", store.load().rawPlan?.sourceId)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun updatesCheckTimesAndPersistsChangedDataOnlyAfterReview() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

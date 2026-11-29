@@ -99,7 +99,7 @@ internal data class PendingSyncReview(
    - 使用 Application Context 创建无窗口依赖的轻量调度器（或托管在 Activity 可感知但脱离路由栈的独立视图容器中，销毁时确保 `stopLoading()` + `destroy()`），并复用现有 `assets/capture/*.js` 脚本与解析逻辑，保证解析口径 100% 一致。
    - **重要**：任何脚本抛出 `action`（例如需要用户点击选择教学计划、需要输入验证码或登录）或跳转 `authHost` 时，后台任务**不展示页面**，而是：
      - 若为登录验证（`authHost` / `login_slogin`）→ 标记 `NeedsAuth` + `SessionHealth.Expired`；
-     - 若为多教学计划需用户交互选择（`plan.js` 发出 `action`）→ 跳过 `Plan` 或暂存已完成模块并附带提醒“教学计划需要手动选择”。
+     - 后台教学计划采集优先按已确认保存的培养方案标识精确匹配当前选项。已保存的方案无法匹配，或从未保存标识且存在多个可选方案时，`plan.js` 发出 `action`，后台跳过教学计划并提示在前台选择。
 3. **方案 A 差异比对与静默更新**：
    - 拉取完成拿到 `CaptureBatch` 后，在 `Dispatchers.IO` 与当前 `ToolkitStore` 数据逐项比对：
      - **成绩**：`batch.grades` 与最新一次 `GradeSnapshot` 对比（课程 key、分数、学分、修读条目集合是否有差异）；

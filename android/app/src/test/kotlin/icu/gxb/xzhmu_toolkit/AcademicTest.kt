@@ -26,15 +26,14 @@ class AcademicTest {
     }
 
     @Test
-    fun computesTargetAndSimulatesUsingCreditsAndReplacementScore() {
+    fun computesTargetAndForecastsGpaUsingCredits() {
         val record = CourseRecord(kch = "1", xf = "4", bfzcj = "80", jd = "3", sfxwkc = "是")
         val stats = computeStats(listOf(record))
         val course = PlannedCourse("2", "计划课程", 6.0, "2026", "1", "是")
         val plan = TeachingPlan("", 10.0, listOf(course))
-        assertEquals(3.0, analyzeTarget(stats, plan, 3.0, true).required!!, 0.0001)
-        val (all, degree) = simulateGrades(stats, mapOf("1" to 90.0, "2" to 70.0), plan.courses)
-        assertEquals(2.8, all.gpa!!, 0.0001)
-        assertEquals(all, degree)
+        val analysis = analyzeTarget(stats, plan, 3.0, true)
+        assertEquals(3.0, analysis.required!!, 0.0001)
+        assertEquals(3.6, analysis.project(4.0), 0.0001)
     }
 
     @Test

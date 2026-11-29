@@ -12,7 +12,7 @@
 
 - **扁平 3-Tab 与悬浮胶囊 Dock（`MainActivity.kt` & `Components.kt`）**：
   - 一级 `Destination` 收敛为 3 个：`Home("首页", ...)`、`Timetable("课表", ...)`、`Grades("成绩", ...)`，搭配 `Icons.Outlined.*` / `Icons.Rounded.*` 双态图标。
-  - 窄屏（`< 840.dp`）用居中悬浮胶囊 `FloatingNavPill` 取代传统通栏底栏：高度 `52–54.dp`，`CircleShape`，贴底部手势条 `navigationBarsPadding() + 10.dp`，浅色模式带柔和投影与极淡 `outlineVariant` 描边，深色模式用 `surfaceContainerHigh`。预留扩展插槽支持后续成绩页开启「试算模式」时原地平滑变形。
+  - 窄屏（`< 840.dp`）使用 `FloatingNavPill`，居中显示「首页」「课表」「成绩」。胶囊高 `52–54.dp`，采用 `CircleShape`，距底部手势条 `10.dp`。浅色使用柔和投影和淡描边，深色使用 `surfaceContainerHigh`。
   - 一级页面的 `Content` 与课表网格底部默认保留 `76.dp` 透明安全空间（并可叠一层轻量渐隐遮罩），避免底部内容或第 12–13 节被悬浮胶囊遮挡。
   - 宽屏（`>= 840.dp`）切换为左侧紧凑 `NavigationRail`（上部 `首页 / 课表 / 成绩`，底部锚定 `SyncStatusButton` 与 `设置` 入口）。
 - **顶栏统一入口（`Components.kt`, `HomeScreens.kt`, `TimetableScreen.kt`, `AcademicScreens.kt`）**：

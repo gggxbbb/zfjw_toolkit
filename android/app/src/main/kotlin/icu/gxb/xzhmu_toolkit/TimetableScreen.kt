@@ -108,7 +108,6 @@ internal fun TimetableScreen(
     var viewed by rememberSaveable { mutableStateOf<String?>(null) }
     var compared by rememberSaveable { mutableStateOf<String?>(null) }
     var chooseComparison by rememberSaveable { mutableStateOf(false) }
-    var forcedDays by rememberSaveable { mutableStateOf<Int?>(null) }
     var session by remember { mutableStateOf<ClassSession?>(null) }
     var otherWeek by remember { mutableStateOf<OtherWeekCourse?>(null) }
     var exam by remember { mutableStateOf<Exam?>(null) }
@@ -141,7 +140,7 @@ internal fun TimetableScreen(
     val colorOrder = remember(current) { courseColorOrder(allSessions) }
     val selected = list.firstOrNull { it.id == viewed }
     val comparison = list.firstOrNull { it.id == compared }
-    val days = forcedDays ?: if (term == null) 5 else weekDays(term, week, allSessions, exams, data.showNonCurrentWeekCourses)
+    val days = if (data.showTimetableWeekends) 7 else 5
     val selectBlock: (WeekBlock) -> Unit = { block ->
         when (block) {
             is WeekBlock.Course -> session = block.session
@@ -169,7 +168,10 @@ internal fun TimetableScreen(
         back = if (history) closeHistory else null,
         actions = {
             if (!history && term != null) {
-                IconButton(onClick = { forcedDays = if (days == 5) 7 else 5 }) {
+                IconButton(
+                    onClick = { model.setting(showTimetableWeekendsFlag, !data.showTimetableWeekends) },
+                    enabled = !model.busy,
+                ) {
                     Icon(Icons.Rounded.CalendarViewWeek, "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图")
                 }
             }
@@ -226,7 +228,7 @@ internal fun TimetableScreen(
                     else -> {
                         item {
                             key(term.id) {
-                                WeekPager(term, week, now, allSessions, exams, colorOrder, forcedDays, rowHeight,
+                                WeekPager(term, week, now, allSessions, exams, colorOrder, days, rowHeight,
                                     data.showNonCurrentWeekCourses, { model.selectedWeek = it }, { otherWeek = it }) { choices ->
                                     if (choices.size == 1) selectBlock(choices.single()) else conflict = choices
                                 }
@@ -268,7 +270,6 @@ internal fun TimetableScreen(
                 TextButton(onClick = { chooseWeek = false; editTerm = true }) { Text("学期设置") }
                 TextButton(onClick = { chooseWeek = false; history = true }) { Text("历史快照与对比") }
                 TextButton(onClick = { chooseWeek = false; open(Destination.Exams) }) { Text("查看完整考表") }
-                if (forcedDays != null) TextButton(onClick = { forcedDays = null; chooseWeek = false }) { Text("按本周课次选择列数") }
             }
         }
     }
@@ -332,13 +333,10 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
     }
 }
 
-private fun weekDays(term: TimetableTerm, week: Int, sessions: List<ClassSession>, exams: List<Exam>, showOther: Boolean) =
-    if (sessions.any { it.day > 5 && (showOther || it.week == week) } || examSlots(term, week, exams).any { it.day > 5 }) 7 else 5
-
 @Composable
 private fun WeekPager(
     term: TimetableTerm, week: Int, now: LocalDateTime, sessions: List<ClassSession>, exams: List<Exam>,
-    colorOrder: Map<String, Int>, forcedDays: Int?, rowHeight: Dp, showOther: Boolean,
+    colorOrder: Map<String, Int>, days: Int, rowHeight: Dp, showOther: Boolean,
     select: (Int) -> Unit, openOther: (OtherWeekCourse) -> Unit, open: (List<WeekBlock>) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = week - 1) { term.weeks }
@@ -361,8 +359,6 @@ private fun WeekPager(
         val other = remember(showOther, selectedWeek, sessions, tests) {
             if (showOther) otherWeekCourses(selectedWeek, sessions, tests) else emptyList()
         }
-        val days = forcedDays ?: if (classes.any { it.day > 5 } || tests.any { it.day > 5 } ||
-            other.any { it.session.day > 5 }) 7 else 5
         val blocks = remember(classes, tests) { classes.map { WeekBlock.Course(it) } + tests.map { WeekBlock.Test(it) } }
         Column(Modifier.testTag("第 ${index + 1} 周课表")) {
             WeekGrid(term, selectedWeek, now, days, blocks, other, colorOrder, rowHeight, openOther, open)
@@ -427,6 +423,12 @@ private fun WeekGrid(
     val month = term.dateFor(week, 1).monthValue
     fun top(period: Int) = rowHeight * (period - 1) + periodGap * ((period - 1) / 5).coerceAtMost(2)
     fun blockHeight(start: Int, end: Int) = top(end) + rowHeight - top(start)
+    val clockOffset = if ((1..days).any { term.dateFor(week, it) == now.toLocalDate() }) {
+        val position = timetableTimePosition(now.hour * 60 + now.minute + now.second / 60f, count)
+        val passedPeriods = position.toInt()
+        val rowOffset = top(passedPeriods + 1) + rowHeight * (position - passedPeriods)
+        if (position == 5f || position == 10f) rowOffset - periodGap / 2 else rowOffset
+    } else null
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val trackWidth = 34.dp
         val dayWidth = (maxWidth - trackWidth) / days
@@ -483,20 +485,24 @@ private fun WeekGrid(
                                 }
                             }
                         }
-                        if (today) {
-                            val minute = now.hour * 60 + now.minute + now.second / 60f
-                            (1..count).firstOrNull { minute >= periodMinute(it) && minute <= periodMinute(it, true) }?.let { number ->
-                                val fraction = (minute - periodMinute(number)) / (periodMinute(number, true) - periodMinute(number))
-                                Box(Modifier.offset(y = top(number) + rowHeight * fraction - 2.5.dp).height(5.dp).fillMaxWidth()
-                                    .semantics { contentDescription = "当前时间" }) {
-                                    Box(Modifier.align(Alignment.CenterStart).height(1.5.dp).fillMaxWidth().background(scheme.primary))
-                                    Box(Modifier.align(Alignment.CenterStart).size(5.dp).background(scheme.primary, CircleShape))
-                                }
+                        if (today && clockOffset != null) {
+                            Box(Modifier.offset(y = clockOffset - 2.5.dp).height(5.dp).fillMaxWidth()) {
+                                Box(Modifier.align(Alignment.CenterStart).height(1.5.dp).fillMaxWidth().background(scheme.primary))
+                                Box(Modifier.align(Alignment.CenterStart).size(5.dp).background(scheme.primary, CircleShape))
                             }
                         }
                     }
                 }
             }
+        }
+        if (clockOffset != null) {
+            val time = now.toLocalTime().withSecond(0).withNano(0).toString()
+            val halfLabelHeight = with(LocalDensity.current) { 11.sp.toDp() / 2 } + 2.dp
+            Text(time, Modifier.offset(y = weekHeaderHeight + clockOffset - halfLabelHeight)
+                .background(scheme.primary, CircleShape).padding(horizontal = 3.dp, vertical = 2.dp)
+                .semantics { contentDescription = "当前时间 $time" },
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp, fontFeatureSettings = "tnum"),
+                color = scheme.onPrimary, maxLines = 1)
         }
     }
 }

@@ -236,13 +236,13 @@ private fun validateCourse(course: JSONObject) {
 }
 
 private fun validatePreferences(settings: JSONObject) {
-    val optional = listOf(showNonCurrentWeekCoursesFlag)
+    val optional = listOf(showNonCurrentWeekCoursesFlag, showTimetableWeekendsFlag)
     settings.checkKeys("设置", preferenceLabels.keys - optional.toSet(), optional)
     for (key in preferenceLabels.keys) {
         if (settings.value(key) == null) continue
         when (key) {
             dynamicColorFlag, autoSyncOnLaunchFlag, keepSessionAliveFlag, backgroundSyncWifiOnlyFlag -> settings.boolean(key)
-            showNonCurrentWeekCoursesFlag -> settings.boolean(key)
+            showNonCurrentWeekCoursesFlag, showTimetableWeekendsFlag -> settings.boolean(key)
             autoSyncIntervalHoursKey -> require(settings.integer(key, 0..24) in syncIntervals) { "自动同步间隔无效" }
             lastSilentSyncAtKey -> {
                 val value = settings.value(key)
@@ -250,10 +250,11 @@ private fun validatePreferences(settings: JSONObject) {
             }
             teachingPlanKey -> {
                 val plan = settings.getJSONObject(key)
-                plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"))
+                plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"), listOf("sourceId"))
                 plan.string("programName")
                 plan.nonnegative("graduationCredits")
                 plan.getJSONArray("courses").objects().forEach(::validateCourse)
+                if (plan.has("sourceId")) plan.string("sourceId", nonempty = true)
             }
             recordOverridesKey, planOverridesKey -> validateOverrides(settings.getJSONObject(key), key == planOverridesKey)
             else -> settings.nonnegative(key)

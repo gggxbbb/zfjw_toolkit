@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { MessageChannel } from 'node:worker_threads';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+
+const require = createRequire(import.meta.url);
+const jquery = readFileSync(require.resolve('jquery'), 'utf8');
+const jqGrid = readFileSync(require.resolve('free-jqgrid/js/jquery.jqgrid.src.js'), 'utf8');
+const script = readFileSync(new URL('../../main/assets/capture/plan.js', import.meta.url), 'utf8');
+
+const anatomy = { planKey: '24105', kch: 'MED01', kcmc: '解剖学' };
+const histology = { planKey: '39412', kch: 'MED02', kcmc: '组织学' };
+
+function openPlanPage(t, data, { rememberedId, stableKey = true } = {}) {
+  const { window } = new JSDOM(`
+    <table id="tabGrid"></table>
+    <a href="#messages">课程信息</a>
+    <div id="messages"><table id="kcxxGrid"></table></div>
+  `, { runScripts: 'outside-only' });
+  const bridge = new MessageChannel();
+  t.after(() => {
+    window.close();
+    bridge.port1.close();
+    bridge.port2.close();
+  });
+  const reply = new Promise((resolve) => {
+    bridge.port2.on('message', (message) => {
+      const result = JSON.parse(message);
+      if (result.status !== 'progress') resolve(result);
+    });
+  });
+
+  window.toolkitCapture = bridge.port1;
+  window.eval(jquery);
+  window.eval(jqGrid);
+  if (rememberedId !== undefined) window.__toolkitPlanId = rememberedId;
+
+  const $ = window.jQuery;
+  const plans = $('#tabGrid').jqGrid({
+    datatype: 'local',
+    data,
+    colModel: [{ name: 'planKey', key: stableKey }, { name: 'kcmc' }],
+    idPrefix: 'plan_',
+    multiselect: true,
+  });
+  const courseTab = window.document.querySelector('a[href="#messages"]');
+  const coursePanel = window.document.getElementById('messages');
+  const selectedRows = () => plans.jqGrid('getGridParam', 'selarrrow');
+  courseTab.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (selectedRows().length !== 1) return;
+    const { kch, kcmc } = plans.jqGrid('getLocalRow', selectedRows()[0]);
+    $('#kcxxGrid').jqGrid({
+      datatype: 'local',
+      data: [{ kch, kcmc }],
+      colModel: [{ name: 'kch', key: true }, { name: 'kcmc' }],
+    });
+    coursePanel.classList.add('active');
+  });
+
+  window.eval(script);
+  return {
+    reply,
+    selectedRows,
+    selectPlan(id) {
+      window.document.getElementById(`plan_${id}`).querySelector('input[type=checkbox]').click();
+      courseTab.click();
+    },
+  };
+}
+
+test('前台实际选择的培养方案可以在后台从重排后的列表找到', { timeout: 8000 }, async (t) => {
+  const foreground = openPlanPage(t, [anatomy, histology]);
+  foreground.selectPlan(histology.planKey);
+  const selected = await foreground.reply;
+  assert.equal(selected.status, 'ok');
+  assert.equal(selected.planId, histology.planKey);
+  assert.equal(selected.courses[0].kch, histology.kch);
+
+  const background = openPlanPage(t, [histology, anatomy], { rememberedId: selected.planId });
+  const repeated = await background.reply;
+  assert.equal(repeated.status, 'ok');
+  assert.equal(repeated.planId, selected.planId);
+  assert.equal(repeated.courses[0].kch, histology.kch);
+});
+
+test('上次选择的培养方案失效时，请求选择并保留当前方案的未选中状态', { timeout: 8000 }, async (t) => {
+  const background = openPlanPage(t, [anatomy], { rememberedId: histology.planKey });
+  assert.equal((await background.reply).status, 'action');
+  assert.equal(background.selectedRows().length, 0);
+});
+
+test('没有业务主键时可采集单一方案，结果中的方案标识为空', { timeout: 8000 }, async (t) => {
+  const page = openPlanPage(t, [anatomy], { stableKey: false });
+  const result = await page.reply;
+  assert.equal(result.status, 'ok');
+  assert.equal(result.planId, null);
+  assert.equal(result.courses[0].kch, anatomy.kch);
+});

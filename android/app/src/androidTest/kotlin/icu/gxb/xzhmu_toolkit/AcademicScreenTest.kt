@@ -1,8 +1,8 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -19,13 +18,14 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -34,7 +34,49 @@ class AcademicScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun predictsAndSimulatesGradesInPlaceThenCorrectsAndHidesARecord() {
+    fun filtersSemesterTrendWhenDegreeCoursesSpanFewerSemesters() {
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val store = ToolkitStore(database)
+            val before = runBlocking { store.exportBackup() }
+            try {
+                runBlocking {
+                    store.setSetting(Goal.TotalTarget.key, 3.0)
+                    store.setSetting(Goal.DegreeTarget.key, 3.5)
+                    store.saveGrades("manual", List(8) { index ->
+                        val year = 2023 + index / 2
+                        val term = (1 + index % 2).toString()
+                        CourseRecord(kch = "C$index", kcmc = "课程 ${index + 1}", xf = "2", cj = (75 + 3 * index).toString(),
+                            sfxwkc = if (index == 7) "1" else "0", xnm = year.toString(), xqm = term,
+                            xnmmc = "$year-${year + 1}", xqmmc = term)
+                    })
+                }
+                reload()
+                compose.onNodeWithContentDescription("成绩").performClick()
+                waitFor("总 GPA")
+                val degreeChip = "学期 GPA 趋势：仅看学位课"
+                val allChart = "按学期排列的 GPA 趋势图，目标 3.00"
+                val degreeChart = "按学期排列的 GPA 趋势图，目标 3.50"
+                scrollToControl(allChart).assertIsDisplayed()
+                compose.onNodeWithText("23秋 · 2.50 GPA").assertDoesNotExist()
+                captureReviewScreen("v3-grades-trend")
+                repeat(3) {
+                    scrollToControl(degreeChip).performClick().assertIsSelected()
+                    scrollToControl(degreeChart).assertIsDisplayed()
+                    if (it == 0) captureReviewScreen("v3-grades-degree-trend")
+                    scrollToControl(degreeChip).performClick().assertIsNotSelected()
+                    scrollToControl(allChart).assertIsDisplayed()
+                }
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun predictsGpaAndShowsPlannedCoursesThenCorrectsAndHidesARecord() {
         val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
         try {
             val store = ToolkitStore(database)
@@ -67,43 +109,17 @@ class AcademicScreenTest {
                 scrollToControl(preset).performClick().assertIsSelected()
                 compose.onNodeWithText("预计最终 GPA").assertIsDisplayed()
                 captureReviewScreen("v3-grades-prediction")
-                compose.onNodeWithContentDescription("开启试算").performClick()
-                compose.onNodeWithText("待修培养方案").assertIsDisplayed()
-                compose.onNodeWithText("已拟 0 门").assertIsDisplayed()
-                compose.onNodeWithContentDescription("展开医学统计学试算").performClick()
-                scrollToControl("医学统计学拟定分数 85").performClick().assertIsSelected()
-                compose.onNodeWithContentDescription("试算总 GPA，3.38 → 3.44").assertIsDisplayed()
-                compose.onNodeWithContentDescription("试算学位 GPA，4.50 → 3.93").assertIsDisplayed()
-                compose.onNodeWithText("已拟 1 门").assertIsDisplayed()
-                captureReviewScreen("v3-grades-trial-planned")
-                val sticky = compose.onNodeWithTag("试算 GPA")
-                val stickyTop = sticky.getUnclippedBoundsInRoot().top
-                scrollToControl("展开临床技能试算").performClick()
-                scrollToControl("临床技能拟定分数 95").performClick().assertIsSelected()
-                compose.onNodeWithContentDescription("试算总 GPA，3.38 → 4.00").assertIsDisplayed()
-                compose.onNodeWithText("已拟 2 门").assertIsDisplayed()
-                compose.onNodeWithTag("成绩内容").performScrollToIndex(4)
-                sticky.assertIsDisplayed()
-                assertTrue(sticky.getUnclippedBoundsInRoot().top <= stickyTop)
-                captureReviewScreen("v3-grades-trial-sticky")
-                compose.onNodeWithContentDescription("清空试算").performClick()
-                compose.onNodeWithText("已拟 0 门").assertIsDisplayed()
-                compose.onNodeWithContentDescription("试算总 GPA，3.38 → 3.38").assertIsDisplayed()
-                compose.onNodeWithContentDescription("完成试算").performClick()
-                compose.onNodeWithContentDescription("开启试算").assertIsDisplayed()
-                assertEquals(listOf(95.0, 50.0), runBlocking { store.load().grades.map { it.score } })
-
-                val chart = "按学期排列的 GPA 趋势图，目标 3.00"
-                scrollToControl(chart).assertIsDisplayed()
-                scroll("成绩内容", "25春 · 0.00 GPA")
-                compose.onNodeWithText("25春 · 0.00 GPA").assertExists()
-                val degreeChip = "学期 GPA 趋势：仅看学位课"
-                scrollToControl(degreeChip).performClick().assertIsSelected()
-                scrollToControl(chart).assertIsDisplayed()
-                scrollToControl(degreeChip).performClick()
+                scroll("成绩内容", "待修培养方案")
+                compose.onNodeWithText("待修培养方案").performClick()
+                scroll("成绩内容", "医学统计学")
+                compose.onNodeWithText("医学统计学").assertIsDisplayed()
                 scroll("成绩内容", "单科成绩明细")
                 scroll("成绩内容", "搜索课程名称或编号")
                 compose.onNodeWithText("搜索课程名称或编号").performTextInput("MED02")
+                val window = compose.activity.window
+                val ime = WindowInsetsCompat.Type.ime()
+                compose.runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).hide(ime) }
+                compose.waitUntil(5000) { ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == false }
                 scroll("成绩内容", "不及格")
                 compose.onNodeWithText("不及格").performSemanticsAction(SemanticsActions.OnClick) { it() }.assertIsSelected()
                 scrollToControl("查看临床技能成绩详情").performClick()

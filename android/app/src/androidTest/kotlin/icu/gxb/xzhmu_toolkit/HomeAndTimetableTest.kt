@@ -77,6 +77,7 @@ class HomeAndTimetableTest {
                 runBlocking {
                     store.setSetting(dynamicColorFlag, InstrumentationRegistry.getArguments().getString("reviewBrandColor") != "true")
                     store.setSetting(showNonCurrentWeekCoursesFlag, false)
+                    store.setSetting(showTimetableWeekendsFlag, null)
                     database.dao().putTerms(listOf(StoredTerm(term, termLabel, monday.toEpochDay(), 8, stamp)))
                     database.dao().insertVersions(listOf(
                         StoredTimetable("test-old", term, stamp - 60, listOf(focus.copy(location = "实验楼"), later,
@@ -126,24 +127,45 @@ class HomeAndTimetableTest {
                 val returnToCurrent = compose.onNodeWithContentDescription("回本周")
                 returnToCurrent.assertDoesNotExist()
                 val currentHeader = weekHeaderBounds(2, currentMonth)
+                val currentClock = hasContentDescription("当前时间 ", substring = true)
+                compose.onNode(hasAnyAncestor(hasTestTag("第 2 周课表")) and currentClock).assertExists()
                 captureReviewScreen("v3-week-title-current")
                 compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
                 compose.onNodeWithText("第 3 周").performClick()
                 returnToCurrent.assertIsDisplayed()
                 assertSameVerticalBounds(currentHeader, weekHeaderBounds(3, awayMonth))
+                val weekThree = hasAnyAncestor(hasTestTag("第 3 周课表"))
+                compose.onNode(weekThree and currentClock).assertDoesNotExist()
+                compose.onNode(weekThree and hasText("六")).assertIsDisplayed()
+                compose.onNode(weekThree and hasText("日")).assertIsDisplayed()
                 captureReviewScreen("v3-week-title-away")
                 returnToCurrent.performClick()
                 returnToCurrent.assertDoesNotExist()
                 assertSameVerticalBounds(currentHeader, weekHeaderBounds(2, currentMonth))
                 compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
                 compose.onNodeWithText("第 3 周").performClick()
-                compose.onNodeWithContentDescription("当前 5 天视图，切换为 7 天视图").assertIsDisplayed().performClick()
-                compose.onNode(hasText("六") and hasAnyAncestor(hasTestTag("第 3 周课表"))).assertIsDisplayed()
-                val page = hasAnyAncestor(hasTestTag("第 3 周课表"))
+                val switchToFiveDays = "当前 7 天视图，切换为 5 天视图"
+                val switchToSevenDays = "当前 5 天视图，切换为 7 天视图"
+                compose.onNodeWithContentDescription(switchToFiveDays).performClick()
+                waitForViewToggle(switchToSevenDays)
+                compose.onNode(weekThree and hasText("六")).assertDoesNotExist()
+                compose.onNode(weekThree and hasText("日")).assertDoesNotExist()
+                compose.onNodeWithContentDescription("选择教学周，当前第 3 周").performClick()
+                compose.onNodeWithText("第 4 周").performClick()
+                val weekFour = hasAnyAncestor(hasTestTag("第 4 周课表"))
+                val weekendClass = compose.onNode(weekFour and hasContentDescription("${weekend.name}，${weekend.whenText}"))
+                compose.onNodeWithContentDescription(switchToSevenDays).assertIsDisplayed()
+                compose.onNode(weekFour and hasText("六")).assertDoesNotExist()
+                weekendClass.assertDoesNotExist()
+                compose.onNodeWithContentDescription(switchToSevenDays).performClick()
+                waitForViewToggle(switchToFiveDays)
+                weekendClass.assertIsDisplayed()
+                compose.onNodeWithContentDescription("选择教学周，当前第 4 周").performClick()
+                compose.onNodeWithText("第 3 周").performClick()
                 for (period in 1..12) compose.onNode(
-                    page and hasContentDescription("第 $period 节，${periodTime(period)} 至 ${periodTime(period, true)}")).assertIsDisplayed()
+                    weekThree and hasContentDescription("第 $period 节，${periodTime(period)} 至 ${periodTime(period, true)}")).assertIsDisplayed()
                 if (width < 840) {
-                    val lastPeriod = compose.onNode(page and hasContentDescription("第 12 节，19:50 至 20:30")).getUnclippedBoundsInRoot()
+                    val lastPeriod = compose.onNode(weekThree and hasContentDescription("第 12 节，19:50 至 20:30")).getUnclippedBoundsInRoot()
                     val dock = compose.onNodeWithTag("悬浮导航").getUnclippedBoundsInRoot()
                     assertTrue(lastPeriod.bottom < dock.top)
                 }
@@ -154,11 +176,11 @@ class HomeAndTimetableTest {
                 compose.waitForIdle()
                 captureReviewScreen("v3-week-picker")
                 compose.onNodeWithContentDescription("关闭选择教学周").performClick()
-                compose.onNodeWithContentDescription("非本周，病理学，第 4–6 周").performClick()
+                compose.onNode(weekThree and hasContentDescription("非本周，病理学，第 4–6 周")).performClick()
                 compose.onNodeWithText("实际开课周次").assertIsDisplayed()
                 compose.onNodeWithText("第 4–6 周").assertIsDisplayed()
                 compose.onNodeWithContentDescription("关闭病理学").performClick()
-                compose.onNodeWithContentDescription("查看${gridExam.name}考试详情").performClick()
+                compose.onNode(weekThree and hasContentDescription("查看${gridExam.name}考试详情")).performClick()
                 compose.onNodeWithText("携带学生证").assertIsDisplayed()
                 compose.onNodeWithContentDescription("查看完整考表").performClick()
                 compose.onNodeWithContentDescription("返回").performClick()
@@ -196,6 +218,10 @@ class HomeAndTimetableTest {
 
     private fun waitFor(label: String) {
         compose.waitUntil(5000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun waitForViewToggle(description: String) {
+        compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription(description)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun weekHeaderBounds(week: Int, month: Int): Map<String, DpRect> {

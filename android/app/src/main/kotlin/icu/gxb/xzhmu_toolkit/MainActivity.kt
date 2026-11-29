@@ -8,7 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -35,13 +34,11 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -115,23 +112,6 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         private set
     var selectedTerm by mutableStateOf<String?>(null)
     var selectedWeek by mutableStateOf<Int?>(null)
-    var gradeTrial by mutableStateOf(false)
-        private set
-    var trialScores by mutableStateOf<Map<String, Double>>(emptyMap())
-        private set
-
-    fun startGradeTrial() { gradeTrial = true }
-
-    fun setTrialScore(course: String, score: Double) {
-        trialScores = trialScores + (course to score)
-    }
-
-    fun clearTrialScores() { trialScores = emptyMap() }
-
-    fun finishGradeTrial() {
-        clearTrialScores()
-        gradeTrial = false
-    }
     var backgroundSync by mutableStateOf(BackgroundSyncState())
         private set
     var pendingSync by mutableStateOf<PendingSyncReview?>(null)
@@ -165,7 +145,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         val previousModules = backgroundSync.modules
         backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
             issues = emptyList(), modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
-        val runner = HeadlessCapture(getApplication(), purpose)
+        val runner = HeadlessCapture(getApplication(), purpose, if (capturing) data?.rawPlan?.sourceId else null)
         headless = runner
         backgroundJob = viewModelScope.launch {
             try {
@@ -386,7 +366,6 @@ private fun ToolkitApp(model: ToolkitModel) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 840.dp
                 val root = data != null && route in tabRoutes
-                val trialDock = route == Destination.Grades.name && model.gradeTrial
                 val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val gestureArea = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
                 val settings: @Composable () -> Unit = {
@@ -401,7 +380,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                             settings()
                         }
                     }
-                    CompositionLocalProvider(LocalDockSpacing provides if (keyboardVisible || wide && !trialDock) 0.dp else 76.dp + gestureArea,
+                    CompositionLocalProvider(LocalDockSpacing provides if (keyboardVisible || wide) 0.dp else 76.dp + gestureArea,
                         LocalRootActions provides actions, content = content)
                 }
                 Row(Modifier.fillMaxSize()) {
@@ -461,26 +440,13 @@ private fun ToolkitApp(model: ToolkitModel) {
                     }
                     }
                 }
-                if (root && (!wide || trialDock) && !keyboardVisible) {
+                if (root && !wide && !keyboardVisible) {
                     FloatingNavPill(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)) {
-                        AnimatedContent(trialDock, label = "悬浮导航形态") { trial ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (trial) {
-                                    Text("已拟 ${model.trialScores.size} 门", Modifier.padding(horizontal = 12.dp),
-                                        style = MaterialTheme.typography.labelLarge)
-                                    TextButton(model::clearTrialScores, enabled = model.trialScores.isNotEmpty(),
-                                        modifier = Modifier.semantics { contentDescription = "清空试算" }) { Text("清空") }
-                                    TextButton(model::finishGradeTrial, modifier = Modifier.semantics {
-                                        contentDescription = "完成试算"
-                                    }) { Text("完成试算") }
-                                } else for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
-                                    openTab(destination)
-                                }
-                            }
+                        for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
+                            openTab(destination)
                         }
                     }
                 }
-                BackHandler(enabled = trialDock && !model.busy, onBack = model::finishGradeTrial)
                 BackHandler(enabled = model.busy) {}
                 if (syncSheet) SyncStatusSheet(model, { syncSheet = false }) { destination ->
                     syncSheet = false

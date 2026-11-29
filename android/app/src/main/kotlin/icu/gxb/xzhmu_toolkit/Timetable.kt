@@ -62,6 +62,17 @@ internal fun periodMinute(period: Int, end: Boolean = false) =
         else -> 1140 + (period - 11) * 50
     } + if (end) 40 else 0
 
+internal fun timetableTimePosition(minute: Float, periods: Int): Float {
+    for (period in 1..periods) {
+        val end = periodMinute(period, end = true)
+        if (minute <= end) {
+            val start = periodMinute(period)
+            return period - 1 + ((minute - start) / (end - start)).coerceAtLeast(0f)
+        }
+    }
+    return periods.toFloat()
+}
+
 internal fun ClassSession.startsOn(date: LocalDate) = date.atStartOfDay().plusMinutes(periodMinute(start).toLong())
 internal fun ClassSession.endsOn(date: LocalDate) = date.atStartOfDay().plusMinutes(periodMinute(end, true).toLong())
 

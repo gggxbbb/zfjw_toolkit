@@ -19,10 +19,10 @@ internal data class HeadlessCaptureOutcome(
     val issues: List<String>,
 )
 
-internal class HeadlessCapture(context: Context, purpose: CapturePurpose) {
+internal class HeadlessCapture(context: Context, purpose: CapturePurpose, requestedPlanId: String?) {
     private val browser = CampusCapture(
         context.applicationContext, if (purpose == CapturePurpose.DataSync) CaptureKind.entries else emptyList(),
-        requestedTimetable = null, purpose = purpose,
+        requestedTimetable = null, purpose = purpose, requestedPlanId = requestedPlanId,
     )
 
     suspend fun run(report: (List<ModuleSyncState>) -> Unit): HeadlessCaptureOutcome = coroutineScope {

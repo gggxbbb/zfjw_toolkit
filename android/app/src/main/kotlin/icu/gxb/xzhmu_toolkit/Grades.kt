@@ -18,7 +18,8 @@ internal fun parseTeachingPlan(payload: JSONObject): TeachingPlan {
     val courses = payload.getJSONArray("courses").objects().map(PlannedCourse::fromCapture).filter { it.key.isNotEmpty() }
     require(courses.isNotEmpty()) { "未读取到教学计划课程" }
     val credits = number(payload.text("graduationCredits"))?.takeIf { it > 0 } ?: courses.sumOf(PlannedCourse::credits)
-    return TeachingPlan(payload.text("programName"), credits, courses)
+    val sourceId = (payload.value("planId") as String?)?.takeIf(String::isNotBlank)
+    return TeachingPlan(payload.text("programName"), credits, courses, sourceId)
 }
 
 internal data class GradeAggregate(
@@ -117,22 +118,4 @@ internal fun analyzeTarget(stats: GradeStats, plan: TeachingPlan, target: Double
         (target * basis - (selected.gpa ?: 0.0) * completed) / remaining
     return TargetAnalysis(selected.gpa, completed, remaining, remainingCourses.size, basis, required,
         !degreeOnly || degreeCourses.isNotEmpty())
-}
-
-internal fun simulateGrades(
-    stats: GradeStats,
-    scores: Map<String, Double>,
-    planned: List<PlannedCourse>,
-): Pair<GradeAggregate, GradeAggregate> {
-    val pending = scores.toMutableMap()
-    val rows = stats.rows.map { record ->
-        val score = pending.remove(record.key)?.toString()
-        if (score == null) record else record.copy(jd = null, bfzcj = score, cj = score)
-    } + pending.mapNotNull { (key, score) ->
-        planned.firstOrNull { it.key == key }?.let {
-            CourseRecord(kch = it.code, kcmc = it.name, xf = it.credits.toString(),
-                bfzcj = score.toString(), cj = score.toString(), sfxwkc = it.sfxwkc)
-        }
-    }
-    return aggregate(rows) to aggregate(rows.filter(CourseRecord::degree))
 }

@@ -37,10 +37,12 @@ import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
 import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
 import com.patrykandpatrick.vico.core.cartesian.decoration.HorizontalLine
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 
 private val academicYear = Regex("(\\d{4}).*第([12一二])学期")
+private val semesterLabels = ExtraStore.Key<List<String>>()
 
 internal fun shortSemester(label: String): String {
     val (year, term) = academicYear.find(label)?.destructured ?: return label
@@ -54,7 +56,10 @@ internal fun shortSemester(label: String): String {
 internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
     val producer = remember { CartesianChartModelProducer() }
     LaunchedEffect(points) {
-        producer.runTransaction { lineSeries { series(y = points.map { it.second }) } }
+        producer.runTransaction {
+            lineSeries { series(y = points.map { it.second }) }
+            extras { it[semesterLabels] = points.map { (label, _) -> shortSemester(label).ifBlank { "未标注学期" } } }
+        }
     }
     val scheme = MaterialTheme.colorScheme
     val color = scheme.primary
@@ -89,8 +94,8 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
             rememberCartesianChart(
                 rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(series), pointSpacing = 42.dp, rangeProvider = range),
                 startAxis = VerticalAxis.rememberStart(label = axisLabel, guideline = gridline, itemPlacer = yTicks),
-                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, guideline = null, valueFormatter = { _, value, _ ->
-                    points.getOrNull(value.toInt())?.first?.let(::shortSemester).orEmpty()
+                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, guideline = null, valueFormatter = { context, value, _ ->
+                    context.model.extraStore[semesterLabels][value.toInt()]
                 }),
                 marker = rememberDefaultCartesianMarker(markerLabel, guideline = guideline, indicator = { point }),
                 decorations = decorations,

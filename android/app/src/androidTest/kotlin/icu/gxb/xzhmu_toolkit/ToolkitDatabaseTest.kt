@@ -64,6 +64,7 @@ class ToolkitDatabaseTest {
             val store = ToolkitStore(database)
             assertTrue(store.load().dynamicColorEnabled)
             assertFalse(store.load().showNonCurrentWeekCourses)
+            assertTrue(store.load().showTimetableWeekends)
             assertEquals(SyncPreferences(), store.load().syncPreferences)
             val grade = CourseRecord(kch = "1", kcmc = "采集成绩", xf = "4", bfzcj = "90")
             val edited = RecordPatch(grade.recordKey, false, mapOf("bfzcj" to "95"))
@@ -76,6 +77,7 @@ class ToolkitDatabaseTest {
             store.setSetting(recordOverridesKey, RecordOverrides(listOf(edited)).toJson())
             store.setSetting(dynamicColorFlag, false)
             store.setSetting(showNonCurrentWeekCoursesFlag, true)
+            store.setSetting(showTimetableWeekendsFlag, false)
             val checkedAt = 1795934503L
             store.setSetting(autoSyncOnLaunchFlag, true)
             store.setSetting(autoSyncIntervalHoursKey, 6)
@@ -93,6 +95,7 @@ class ToolkitDatabaseTest {
             val backup = BackupDocument.parse(store.exportBackup().encode())
             assertFalse(backup.data.getJSONObject("preferences").getBoolean(dynamicColorFlag))
             assertTrue(backup.data.getJSONObject("preferences").getBoolean(showNonCurrentWeekCoursesFlag))
+            assertFalse(backup.data.getJSONObject("preferences").getBoolean(showTimetableWeekendsFlag))
             assertEquals(checkedAt, backup.data.getJSONObject("preferences").getLong(lastSilentSyncAtKey))
             val invalid = org.json.JSONObject(backup.encode())
             invalid.getJSONObject("data").getJSONObject("preferences").put(autoSyncIntervalHoursKey, 8)
@@ -102,6 +105,9 @@ class ToolkitDatabaseTest {
             oldPreferences.put(showNonCurrentWeekCoursesFlag, "true")
             assertThrows(IllegalArgumentException::class.java) { BackupDocument.parse(older.toString()) }
             oldPreferences.remove(showNonCurrentWeekCoursesFlag)
+            oldPreferences.put(showTimetableWeekendsFlag, "false")
+            assertThrows(IllegalArgumentException::class.java) { BackupDocument.parse(older.toString()) }
+            oldPreferences.remove(showTimetableWeekendsFlag)
             val priorBackup = BackupDocument.parse(older.toString())
             val repeat = store.previewBackup(backup)
             assertTrue(repeat.conflicts.isEmpty())
@@ -109,6 +115,7 @@ class ToolkitDatabaseTest {
             store.saveExams(ExamCapture(term, capture.label, emptyList()))
             store.setSetting(dynamicColorFlag, true)
             store.setSetting(showNonCurrentWeekCoursesFlag, false)
+            store.setSetting(showTimetableWeekendsFlag, true)
             store.setSetting(autoSyncOnLaunchFlag, false)
             store.setSetting(autoSyncIntervalHoursKey, 24)
             store.setSetting(keepSessionAliveFlag, false)
@@ -130,9 +137,11 @@ class ToolkitDatabaseTest {
             assertEquals(session, store.latestTimetable(term)?.sessions?.single())
             assertFalse(restored.dynamicColorEnabled)
             assertTrue(restored.showNonCurrentWeekCourses)
+            assertFalse(restored.showTimetableWeekends)
             assertEquals(expected, restored.syncPreferences)
             store.restoreBackup(store.previewBackup(priorBackup), true)
             assertFalse(store.load().showNonCurrentWeekCourses)
+            assertTrue(store.load().showTimetableWeekends)
         } finally {
             database.close()
             context.deleteDatabase(databaseName)

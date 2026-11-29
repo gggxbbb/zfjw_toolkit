@@ -149,16 +149,19 @@ internal data class PlannedCourse(
     }
 }
 
-internal data class TeachingPlan(val programName: String, val graduationCredits: Double, val courses: List<PlannedCourse>) {
+internal data class TeachingPlan(
+    val programName: String, val graduationCredits: Double, val courses: List<PlannedCourse>, val sourceId: String? = null,
+) {
     fun toJson() = jsonObject(
         "programName" to programName, "graduationCredits" to graduationCredits,
         "courses" to JSONArray(courses.map(PlannedCourse::toJson)),
-    )
+    ).apply { sourceId?.let { put("sourceId", it) } }
 
     companion object {
         fun fromJson(json: JSONObject) = TeachingPlan(
             json.text("programName"), json.optDouble("graduationCredits", 0.0),
             json.optJSONArray("courses")?.objects().orEmpty().map(PlannedCourse::fromJson),
+            json.value("sourceId") as String?,
         )
     }
 }
@@ -194,7 +197,8 @@ internal data class PlanOverrides(
             val patch = byKey[course.key]
             if (patch?.deleted == true) null else patch?.applyTo(course) ?: course
         } + additions
-        return TeachingPlan(programName ?: plan.programName, graduationCredits ?: plan.graduationCredits, courses)
+        return plan.copy(programName = programName ?: plan.programName, graduationCredits = graduationCredits ?: plan.graduationCredits,
+            courses = courses)
     }
 
     fun withPatch(patch: PlanCoursePatch) = copy(patches = patches.filterNot { it.key == patch.key } +

@@ -128,6 +128,7 @@ internal class CampusCapture(
     private val queue: List<CaptureKind>,
     private val requestedTimetable: String?,
     private val purpose: CapturePurpose = CapturePurpose.Foreground,
+    private val requestedPlanId: String? = null,
 ) {
     private val headless get() = purpose != CapturePurpose.Foreground
     private var position = 0
@@ -493,10 +494,14 @@ internal class CampusCapture(
             }
             host == academicHost && path == target.path && !injected -> {
                 injected = true
-                val termScript = if (target == CaptureKind.Timetable && requestedTimetable != null) {
-                    "window.__toolkitTimetableTerm = ${JSONArray(requestedTimetable.split('/'))};\n"
-                } else ""
-                inject(view, target.script, termScript)
+                val selection = when {
+                    target == CaptureKind.Timetable && requestedTimetable != null ->
+                        "window.__toolkitTimetableTerm = ${JSONArray(requestedTimetable.split('/'))};\n"
+                    target == CaptureKind.Plan && requestedPlanId != null ->
+                        "window.__toolkitPlanId = ${JSONObject.quote(requestedPlanId)};\n"
+                    else -> ""
+                }
+                inject(view, target.script, selection)
             }
         }
     }
@@ -536,7 +541,14 @@ internal class CampusCapture(
                     if (target == CaptureKind.Grades) acceptGrades(view, reply)
                     else {
                         batch = when (target) {
-                            CaptureKind.Plan -> batch.copy(plan = parseTeachingPlan(reply))
+                            CaptureKind.Plan -> {
+                                val plan = parseTeachingPlan(reply)
+                                if (requestedPlanId != null && plan.sourceId != requestedPlanId) {
+                                    skip("请在前台重新选择教学计划")
+                                    return
+                                }
+                                batch.copy(plan = plan)
+                            }
                             CaptureKind.Exams -> batch.copy(exams = parseExams(reply))
                             CaptureKind.Timetable -> batch.copy(timetable = parseTimetable(reply))
                             CaptureKind.Grades -> batch
