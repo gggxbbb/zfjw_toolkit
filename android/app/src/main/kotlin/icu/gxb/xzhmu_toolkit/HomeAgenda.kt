@@ -49,7 +49,7 @@ internal fun homeAgenda(
     )
 }
 
-internal enum class HomeCard { Electricity, Exam, Classes, Updates, PendingTerm }
+internal enum class HomeCard { Electricity, Exam, Classes, Updates, AppUpdate, PendingTerm }
 
 internal fun orderedHomeCards(
     agenda: HomeAgenda?,
@@ -60,6 +60,7 @@ internal fun orderedHomeCards(
     priorityExam: Boolean,
     hasChanges: Boolean,
     hasPendingTerm: Boolean,
+    hasAppUpdate: Boolean = false,
 ) = buildList {
     if (dormConfigured && depleted) add(HomeCard.Electricity)
     if (priorityExam) add(HomeCard.Exam)
@@ -69,6 +70,7 @@ internal fun orderedHomeCards(
     if (dormConfigured && !depleted && !low && increasedUsage) add(HomeCard.Electricity)
     if (hasPendingTerm) add(HomeCard.PendingTerm)
     if (agenda !is HomeAgenda.Today && !(agenda == HomeAgenda.Missing && hasPendingTerm)) add(HomeCard.Classes)
+    if (hasAppUpdate) add(HomeCard.AppUpdate)
     if (!priorityExam) add(HomeCard.Exam)
     if (dormConfigured && HomeCard.Electricity !in this) add(HomeCard.Electricity)
 }

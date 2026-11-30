@@ -2,6 +2,7 @@ package icu.gxb.xzhmu_toolkit
 
 import com.github.zafarkhaja.semver.Version
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,6 +10,32 @@ class ReleaseUpdateTest {
     @Test
     fun configuredAppVersionUsesSemVer() {
         assertTrue(Version.tryParse(BuildConfig.VERSION_NAME).isPresent)
+    }
+
+    @Test
+    fun checksNewerStableTagsAndThrottlesPeriodicChecks() {
+        assertTrue(isReleaseNewer("2.1.0", "v2.2.0"))
+        assertFalse(isReleaseNewer("2.1.0", "v2.1.0"))
+        assertFalse(isReleaseNewer("2.1.0", "v2.0.9"))
+        assertFalse(isReleaseNewer("2.1.0", "v2.2.0-rc.1"))
+        assertFalse(isReleaseNewer("2.1.0", "invalid"))
+
+        val scheduler = ReleaseUpdateScheduler()
+        assertFalse(scheduler.shouldCheck(enabled = false, lastSuccessAt = 0L, lastAttemptAt = 0L,
+            nowMillis = 10_000L, elapsedMillis = 10_000L, inFlight = false))
+        assertTrue(scheduler.shouldCheck(enabled = true, lastSuccessAt = 0L, lastAttemptAt = 0L,
+            nowMillis = 10_000L, elapsedMillis = 10_000L, inFlight = false))
+        assertFalse(scheduler.shouldCheck(enabled = true, lastSuccessAt = 0L, lastAttemptAt = 0L,
+            nowMillis = 10_500L, elapsedMillis = 10_500L, inFlight = false))
+        assertFalse(scheduler.shouldCheck(enabled = true, lastSuccessAt = 10_000L, lastAttemptAt = 10_000L,
+            nowMillis = 10_000L + autoUpdateCheckIntervalMillis - 1L, elapsedMillis = 20_000L, inFlight = false))
+        assertTrue(scheduler.shouldCheck(enabled = true, lastSuccessAt = 10_000L, lastAttemptAt = 10_000L,
+            nowMillis = 10_000L + autoUpdateCheckIntervalMillis, elapsedMillis = 30_000L, inFlight = false))
+        val failureAttempt = 10_000L + autoUpdateCheckIntervalMillis + 5_000L
+        assertFalse(scheduler.shouldCheck(enabled = true, lastSuccessAt = 10_000L, lastAttemptAt = failureAttempt,
+            nowMillis = failureAttempt + autoUpdateFailureRetryMillis - 1L, elapsedMillis = 40_000L, inFlight = false))
+        assertTrue(scheduler.shouldCheck(enabled = true, lastSuccessAt = 10_000L, lastAttemptAt = failureAttempt,
+            nowMillis = failureAttempt + autoUpdateFailureRetryMillis, elapsedMillis = 50_000L, inFlight = false))
     }
 
     @Test

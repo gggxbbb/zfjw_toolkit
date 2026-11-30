@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.graphics.Typeface
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,8 @@ import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
 import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
 import com.patrykandpatrick.vico.core.cartesian.decoration.HorizontalLine
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.cartesian.marker.DefaultCartesianMarker
+import com.patrykandpatrick.vico.core.cartesian.marker.LineCartesianLayerMarkerTarget
 import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
@@ -66,7 +69,8 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
     val referenceColor = Meaning.Info.colors().accent
     val axisLabel = rememberTextComponent(color = scheme.onSurfaceVariant, textSize = 11.sp)
     val point = rememberShapeComponent(fill(color), CorneredShape.Pill, strokeFill = fill(scheme.surface), strokeThickness = 1.dp)
-    val guideline = rememberLineComponent(fill(scheme.outlineVariant), thickness = 1.dp)
+    val markerIndicator = rememberShapeComponent(fill(color), CorneredShape.Pill, strokeFill = fill(scheme.surface), strokeThickness = 2.dp)
+    val markerGuideline = rememberLineComponent(fill(color.copy(alpha = 0.45f)), thickness = 1.5.dp)
     val gridline = rememberLineComponent(fill(scheme.outlineVariant.copy(alpha = 0.35f)), thickness = 1.dp)
     val line = rememberLineComponent(fill(referenceColor), thickness = 1.dp)
     val decorations = remember(target, line) { listOf(HorizontalLine({ target }, line)) }
@@ -85,9 +89,19 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
     val markerLabel = rememberTextComponent(
         color = scheme.inverseOnSurface,
         textSize = 12.sp,
+        typeface = Typeface.DEFAULT_BOLD,
         background = rememberShapeComponent(fill(scheme.inverseSurface), CorneredShape.Pill),
-        padding = insets(horizontal = 8.dp, vertical = 4.dp),
+        padding = insets(horizontal = 10.dp, vertical = 5.dp),
+        margins = insets(bottom = 6.dp),
     )
+    val markerFormatter = remember {
+        DefaultCartesianMarker.ValueFormatter { context, targets ->
+            val entry = targets.filterIsInstance<LineCartesianLayerMarkerTarget>()
+                .firstOrNull()?.points?.firstOrNull()?.entry ?: return@ValueFormatter ""
+            val term = context.model.extraStore[semesterLabels].getOrNull(entry.x.toInt()).orEmpty()
+            if (term.isNotBlank()) "$term · GPA ${display(entry.y)}" else "GPA ${display(entry.y)}"
+        }
+    }
     ProvideVicoTheme(rememberM3VicoTheme()) {
         val series = LineCartesianLayer.rememberLine(
             fill = LineCartesianLayer.LineFill.single(fill(color)), areaFill = gradient,
@@ -101,7 +115,13 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
                 bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, guideline = null, valueFormatter = { context, value, _ ->
                     context.model.extraStore[semesterLabels].getOrNull(value.toInt()).orEmpty()
                 }),
-                marker = rememberDefaultCartesianMarker(markerLabel, guideline = guideline, indicator = { point }),
+                marker = rememberDefaultCartesianMarker(
+                    label = markerLabel,
+                    valueFormatter = markerFormatter,
+                    indicator = { markerIndicator },
+                    indicatorSize = 10.dp,
+                    guideline = markerGuideline,
+                ),
                 decorations = decorations,
             ),
             producer,

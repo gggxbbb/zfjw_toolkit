@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(model) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     model.refreshDormElectricityOnOpen()
+                    model.checkReleaseUpdateOnOpen()
                     awaitCancellation()
                 }
             }
@@ -131,9 +132,11 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         private set
     private val startupSyncScheduler = StartupSyncScheduler()
     private val dormRefreshScheduler = DormRefreshScheduler()
+    private val releaseUpdateScheduler = ReleaseUpdateScheduler()
     private var headless: HeadlessCapture? = null
     private var backgroundJob: Job? = null
     private var dormRefreshJob: Job? = null
+    private var releaseUpdateInFlight = false
     private var foregroundCaptures = 0
 
     private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
@@ -228,6 +231,31 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                 onFinished?.invoke(result)
             } finally {
                 dormRefreshing = false
+            }
+        }
+    }
+
+    fun checkReleaseUpdateOnOpen() {
+        val store = ReleaseUpdateStore(getApplication())
+        val shouldRun = releaseUpdateScheduler.shouldCheck(
+            enabled = store.autoCheckEnabled,
+            lastSuccessAt = store.lastCheckedAt,
+            lastAttemptAt = store.lastAttemptAt,
+            nowMillis = System.currentTimeMillis(),
+            elapsedMillis = SystemClock.elapsedRealtime(),
+            inFlight = releaseUpdateInFlight,
+        )
+        if (!shouldRun) return
+        releaseUpdateInFlight = true
+        viewModelScope.launch {
+            try {
+                performReleaseUpdateCheck(store)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("Toolkit", "自动检查更新失败", error)
+            } finally {
+                releaseUpdateInFlight = false
             }
         }
     }

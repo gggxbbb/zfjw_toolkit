@@ -194,4 +194,43 @@ class HomeUpdatesTest {
             database.close()
         }
     }
+
+    @Test
+    fun showsAndDismissesHomeAppUpdateCardAndPersistsAutoCheckSetting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val updateStore = ReleaseUpdateStore(context)
+        val previous = updateStore.storage.all
+        try {
+            updateStore.clearAll()
+            updateStore.setAutoCheckEnabled(true)
+            updateStore.recordSuccess(ReleaseUpdate.Available("v99.0.0"), System.currentTimeMillis())
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("发现新版本")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("首页内容").performScrollToNode(hasText("发现新版本"))
+            compose.onNodeWithText("${BuildConfig.VERSION_NAME} → 99.0.0").assertIsDisplayed()
+            compose.onNodeWithText("查看更新").assertIsDisplayed()
+            compose.onNodeWithText("忽略此版本").assertIsDisplayed()
+            captureReviewScreen("home-app-update")
+            compose.onNodeWithText("忽略此版本").performClick()
+            compose.onNodeWithText("发现新版本").assertDoesNotExist()
+
+            compose.onNodeWithContentDescription("设置").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("自动检查更新")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("设置内容").performScrollToNode(hasText("自动检查更新"))
+            val autoSwitch = compose.onNodeWithContentDescription("自动检查更新")
+            autoSwitch.performClick()
+            compose.waitUntil(5_000) { !updateStore.autoCheckEnabled }
+        } finally {
+            val editor = updateStore.storage.edit().clear()
+            for ((key, value) in previous) {
+                when (value) {
+                    is String -> editor.putString(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Float -> editor.putFloat(key, value)
+                }
+            }
+            editor.commit()
+        }
+    }
 }

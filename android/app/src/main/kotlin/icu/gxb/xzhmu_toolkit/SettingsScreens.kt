@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     val busy = LocalBusy.current
     val scope = rememberCoroutineScope()
     val (_, dormSnapshot) = rememberElectricitySnapshot()
+    val (updateStore, updateSnapshot) = rememberReleaseUpdateSnapshot()
     val dormSubtitle = remember(dormSnapshot) {
         val latest = dormSnapshot.latest
         when {
@@ -126,12 +128,26 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
             item {
                 SettingsGroup("关于") {
                     AppBadge()
+                    SettingsRow(
+                        title = "自动检查更新",
+                        icon = Icons.Rounded.SystemUpdate,
+                        subtitle = "每日启动时检查 GitHub 新版本并在首页提示",
+                        divider = true,
+                        trailing = {
+                            Switch(
+                                checked = updateSnapshot.autoCheckEnabled,
+                                onCheckedChange = { updateStore.setAutoCheckEnabled(it) },
+                                enabled = !busy,
+                                modifier = Modifier.semantics { contentDescription = "自动检查更新" },
+                            )
+                        },
+                    )
                     SettingsRow("检查更新", Icons.Rounded.Sync, divider = true, enabled = !checkingUpdate,
                         onClick = {
                             checkingUpdate = true
                             scope.launch {
                                 try {
-                                    when (val update = checkReleaseUpdate(BuildConfig.VERSION_NAME)) {
+                                    when (val update = performReleaseUpdateCheck(updateStore, BuildConfig.VERSION_NAME)) {
                                         is ReleaseUpdate.Available -> availableUpdate = update
                                         is ReleaseUpdate.Message -> model.message(update.text)
                                     }
@@ -268,7 +284,7 @@ private fun AppBadge() {
     }
 }
 
-private fun openProjectLink(context: Context, model: ToolkitModel, url: String) {
+internal fun openProjectLink(context: Context, model: ToolkitModel, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (_: android.content.ActivityNotFoundException) {

@@ -44,6 +44,17 @@ class HomeAgendaTest {
             order(depleted = false, low = false, spike = true, exam = false))
         assertEquals(listOf(HomeCard.Updates, HomeCard.Classes, HomeCard.Exam, HomeCard.Electricity),
             order(depleted = false, low = false, spike = false, exam = false))
+        assertEquals(
+            listOf(HomeCard.Updates, HomeCard.Classes, HomeCard.AppUpdate, HomeCard.Exam, HomeCard.Electricity),
+            orderedHomeCards(tomorrow, true, depleted = false, low = false, increasedUsage = false,
+                priorityExam = false, hasChanges = true, hasPendingTerm = false, hasAppUpdate = true),
+        )
+        assertEquals(
+            listOf(HomeCard.Classes, HomeCard.AppUpdate, HomeCard.Exam, HomeCard.Electricity),
+            orderedHomeCards(HomeAgenda.Today(listOf(CampusClass(term.id, monday, ClassSession("解剖学", 1, 1, 1, 2)))),
+                true, depleted = false, low = false, increasedUsage = false,
+                priorityExam = false, hasChanges = false, hasPendingTerm = false, hasAppUpdate = true),
+        )
     }
 
     private fun LocalDate.atNoon() = atTime(12, 0)

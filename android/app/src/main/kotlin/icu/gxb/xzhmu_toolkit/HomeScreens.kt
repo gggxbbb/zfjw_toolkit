@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -182,10 +184,14 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     val updates = data.unreadChanges.filterNot { it in attached }.sortedBy { it.kind != CaptureKind.Grades }
     var selection by remember { mutableStateOf<HomeDetail?>(null) }
     var configure by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     val (_, dormSnapshot) = rememberElectricitySnapshot()
+    val (updateStore, updateSnapshot) = rememberReleaseUpdateSnapshot()
+    val visibleUpdate = updateSnapshot.visibleUpdate
     val signal = dormSnapshot.homeSignal(now)
     val cards = orderedHomeCards(agenda, dormSnapshot.configured, signal.depleted, signal.low,
-        signal.usageChange?.increased == true, priorityExam, updates.isNotEmpty(), data.pendingTimetables.isNotEmpty())
+        signal.usageChange?.increased == true, priorityExam, updates.isNotEmpty(), data.pendingTimetables.isNotEmpty(),
+        hasAppUpdate = visibleUpdate != null)
     val grid = rememberLazyGridState()
     val keepTop = remember(cards.first()) { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 }
     LaunchedEffect(cards.first()) {
@@ -232,6 +238,13 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
                             }
                             HomeCard.Updates -> HomeUpdates(updates, focused, { selection = HomeDetail.Update(it) },
                                 { selection = HomeDetail.Updates(updates) })
+                            HomeCard.AppUpdate -> visibleUpdate?.let { update ->
+                                HomeAppUpdateCard(
+                                    update = update,
+                                    onOpen = { openProjectLink(context, model, update.url) },
+                                    onDismiss = { updateStore.dismiss(update.tag) },
+                                )
+                            }
                             HomeCard.PendingTerm -> {
                                 val tone = if (focused) HomeCardTone.Focus else HomeCardTone.Standard
                                 HomeCardSurface(tone) {
@@ -255,6 +268,33 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     data.pendingTimetables.firstOrNull { it.term == configure }?.let { pending ->
         TermSettingsDialog(null, pending.sessions.lastWeek(), pending.sessions.lastWeek(), { configure = null }) { monday, weeks ->
             model.update({ configurePendingTerm(pending.term, monday, weeks) }) { configure = null }
+        }
+    }
+}
+
+@Composable
+private fun HomeAppUpdateCard(
+    update: ReleaseUpdate.Available,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    HomeCardSurface(HomeCardTone.Standard, modifier = Modifier.testTag("应用更新卡片")) {
+        HomeSummaryCardHeader(
+            Icons.Rounded.SystemUpdate,
+            "发现新版本",
+            badge = { StatusPill("v${update.version}", Meaning.Info) },
+        )
+        Text(
+            "${BuildConfig.VERSION_NAME} → ${update.version}",
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold),
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalButton(onClick = onOpen) { Text("查看更新") }
+            TextButton(onClick = onDismiss) { Text("忽略此版本") }
         }
     }
 }
