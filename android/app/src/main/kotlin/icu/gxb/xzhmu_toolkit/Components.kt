@@ -481,17 +481,33 @@ internal fun BentoStatTile(
     badge: (@Composable () -> Unit)? = null,
     detail: @Composable ColumnScope.() -> Unit = {},
 ) {
-    ToolkitCard(modifier, onClick) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.size(20.dp), tint = if (meaning == Meaning.Neutral) MaterialTheme.colorScheme.primary
-                else meaning.colors().accent)
-            badge?.invoke()
+    val scheme = MaterialTheme.colorScheme
+    val iconTint = if (meaning == Meaning.Neutral) scheme.primary else meaning.colors().accent
+    val body: @Composable () -> Unit = {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = iconTint.copy(alpha = 0.12f),
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, null, Modifier.size(17.dp), tint = iconTint)
+                    }
+                }
+                badge?.invoke()
+            }
+            Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+            AnimatedNumericText(value, MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
+            description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+            detail()
         }
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        AnimatedNumericText(value, MaterialTheme.typography.headlineMedium)
-        description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        detail()
     }
+    val border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f))
+    if (onClick == null) Surface(modifier.fillMaxWidth(), MaterialTheme.shapes.medium, LocalCardContainer.current,
+        border = border, content = body)
+    else Surface(onClick, modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = LocalCardContainer.current, border = border, content = body)
 }
 
 @Composable

@@ -5,17 +5,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,37 +31,51 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun PlanGoalSummary(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, open: (Destination) -> Unit) {
     val plan = data.plan
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(plan?.programName?.ifBlank { "培养方案" } ?: "暂无培养方案", Modifier.weight(1f),
-                style = MaterialTheme.typography.titleSmall)
-            if (plan == null) {
-                TextButton(onClick = { open(Destination.CapturePlan) }, modifier = Modifier.semantics {
-                    contentDescription = "采集教学计划"
-                }) { Text("采集教学计划") }
-            } else {
-                TextButton(onClick = { open(Destination.ManagePlan) }, modifier = Modifier.semantics {
-                    contentDescription = "教学计划管理"
-                }) { Text("管理培养方案") }
-            }
-        }
-        if (plan != null) {
+    HomeCardSurface {
+        HomeSummaryCardHeader(
+            icon = Icons.Rounded.School,
+            label = plan?.programName?.ifBlank { "培养方案" } ?: "培养方案与目标",
+            badge = {
+                if (plan == null) {
+                    TextButton(
+                        onClick = { open(Destination.CapturePlan) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.semantics { contentDescription = "采集教学计划" },
+                    ) { Text("采集教学计划") }
+                } else {
+                    TextButton(
+                        onClick = { open(Destination.ManagePlan) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.semantics { contentDescription = "教学计划管理" },
+                    ) { Text("管理培养方案") }
+                }
+            },
+        )
+        if (plan == null) {
+            Text(
+                "暂无培养方案",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
             val completed = stats.all.totalCredits
             val total = plan.graduationCredits
             DetailValue("已修 / 毕业要求", "${display(completed, 1)} / ${display(total, 1)} 学分")
             AnimatedProgress(
                 if (total > 0) (completed / total).toFloat() else 0f,
                 "毕业学分进度",
-                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
             )
             val target = data.goals.getValue(if (degreeOnly) Goal.DegreeTarget else Goal.TotalTarget)
             val analysis = remember(stats, plan, target, degreeOnly) { analyzeTarget(stats, plan, target, degreeOnly) }
@@ -90,12 +107,12 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
         shape = MaterialTheme.shapes.small,
         color = colors.container,
         contentColor = colors.onContainer,
-        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.38f)),
+        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.25f)),
     ) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(state, style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(state, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text("剩余 ${display(analysis.remaining, 1)} 学分 · 所需 GPA ${display(need?.coerceAtLeast(0.0))}",
                     style = MaterialTheme.typography.labelSmall)
             }
@@ -105,14 +122,32 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
     AnimatedVisibility(visible = expanded) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!analysis.planScopeIdentified) {
-                Text("培养方案缺少学位课标记", style = MaterialTheme.typography.bodySmall)
+                Text("培养方案缺少学位课标记", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             DetailValue("目标 GPA", display(target))
             if (analysis.remaining > 0) {
                 DetailValue("假设剩余课程平均 GPA", display(prediction.toDouble(), 1))
                 ScoreSlider("假设剩余课程平均 GPA", prediction, 5f, listOf(2.5f, 3f, 3.5f, 4f), 1) { prediction = it }
-                Text("预计最终 GPA", style = MaterialTheme.typography.labelLarge)
-                AnimatedNumericText(display(analysis.project(prediction.toDouble())), MaterialTheme.typography.headlineMedium)
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("预计最终 GPA", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        AnimatedNumericText(
+                            display(analysis.project(prediction.toDouble())),
+                            MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
         }
     }
@@ -126,7 +161,6 @@ private fun ScoreSlider(label: String, value: Float, max: Float, presets: List<F
         onChange,
         valueRange = 0f..max,
         onValueChangeFinished = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) },
-        colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f)),
         modifier = Modifier.semantics { contentDescription = label },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -1,14 +1,11 @@
 package icu.gxb.xzhmu_toolkit
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -41,6 +38,7 @@ import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+import kotlin.math.ceil
 import kotlin.math.floor
 
 private val academicYear = Regex("(\\d{4}).*第([12一二])学期")
@@ -72,15 +70,15 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
     val gridline = rememberLineComponent(fill(scheme.outlineVariant.copy(alpha = 0.35f)), thickness = 1.dp)
     val line = rememberLineComponent(fill(referenceColor), thickness = 1.dp)
     val decorations = remember(target, line) { listOf(HorizontalLine({ target }, line)) }
-    val yTicks = remember { VerticalAxis.ItemPlacer.count({ 5 }) }
-    val range = remember(points, target) {
-        val lowest = minOf(target, points.minOf { it.second })
-        val minY = if (lowest >= 1.5) (floor((lowest - 0.5) * 2.0) / 2.0).coerceIn(0.0, 3.0) else minOf(0.0, lowest)
-        CartesianLayerRangeProvider.fixed(
-            minY = minY,
-            maxY = maxOf(5.0, target, points.maxOf { it.second }),
-        )
+    val (range, tickCount) = remember(points, target) {
+        val maxY = ceil(maxOf(5.0, target, points.maxOf { it.second }))
+        val rawMin = minOf(target, points.minOf { it.second })
+        val step = if (rawMin >= 2.5) 0.5 else 1.0
+        val minY = if (rawMin >= 1.5) (floor((rawMin - step) / step) * step).coerceIn(0.0, maxY - step * 2) else 0.0
+        val count = ((maxY - minY) / step).toInt() + 1
+        CartesianLayerRangeProvider.fixed(minY = minY, maxY = maxY) to count
     }
+    val yTicks = remember(tickCount) { VerticalAxis.ItemPlacer.count({ tickCount }) }
     val gradient = remember(color) {
         LineCartesianLayer.AreaFill.single(fill(ShaderProvider.verticalGradient(color.copy(alpha = 0.28f).toArgb(), Color.Transparent.toArgb())))
     }
@@ -96,10 +94,7 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
             pointProvider = LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(point, 7f)),
             pointConnector = LineCartesianLayer.PointConnector.cubic(),
         )
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.End) {
-            StatusPill("目标 ${display(target)}", Meaning.Info)
-            CartesianChartHost(
+        CartesianChartHost(
             rememberCartesianChart(
                 rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(series), pointSpacing = 42.dp, rangeProvider = range),
                 startAxis = VerticalAxis.rememberStart(label = axisLabel, guideline = gridline, itemPlacer = yTicks),
@@ -108,10 +103,10 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
                 }),
                 marker = rememberDefaultCartesianMarker(markerLabel, guideline = guideline, indicator = { point }),
                 decorations = decorations,
-            ), producer,
+            ),
+            producer,
             Modifier.fillMaxWidth().height(190.dp).semantics { contentDescription = "按学期排列的 GPA 趋势图，目标 ${display(target)}" },
             scrollState = rememberVicoScrollState(scrollEnabled = points.size > 6),
-            )
-        }
+        )
     }
 }

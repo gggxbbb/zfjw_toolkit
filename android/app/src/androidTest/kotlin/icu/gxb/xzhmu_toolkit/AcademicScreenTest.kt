@@ -55,7 +55,7 @@ class AcademicScreenTest {
                 reload()
                 compose.onNodeWithContentDescription("成绩").performClick()
                 waitFor("总 GPA")
-                val degreeChip = "学期 GPA 趋势：仅看学位课"
+                val degreeChip = "仅看学位课"
                 val allChart = "按学期排列的 GPA 趋势图，目标 3.00"
                 val degreeChart = "按学期排列的 GPA 趋势图，目标 3.50"
                 scrollToControl(allChart).assertIsDisplayed()
