@@ -3,6 +3,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,10 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
@@ -268,28 +272,79 @@ internal fun TimetableScreen(
         }
     }
     if (chooseWeek && term != null) {
-        ToolkitBottomSheet("选择教学周", { chooseWeek = false }) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (choice in 1..term.weeks) {
-                    FilterChip(
-                        selected = choice == week, label = { Text("第 $choice 周") },
-                        onClick = { model.selectedWeek = choice; chooseWeek = false },
-                        modifier = Modifier.semantics {
-                            contentDescription = "第 $choice 周" + if (choice == actualWeek) "，本周" else ""
-                        },
+        val scheme = MaterialTheme.colorScheme
+        ToolkitBottomSheet("选择教学周", { chooseWeek = false }, subtitle = term.shortLabel()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (row in (1..term.weeks).chunked(4)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (choice in row) {
+                            val selected = choice == week
+                            val isActual = choice == actualWeek
+                            Surface(
+                                onClick = { model.selectedWeek = choice; chooseWeek = false },
+                                modifier = Modifier.weight(1f).semantics {
+                                    contentDescription = "第 $choice 周" + if (isActual) "，本周" else ""
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                color = if (selected) scheme.primaryContainer else LocalCardContainer.current,
+                                contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                border = BorderStroke(
+                                    width = if (isActual && !selected) 1.5.dp else 1.dp,
+                                    color = when {
+                                        selected -> scheme.primary
+                                        isActual -> scheme.primary.copy(alpha = 0.55f)
+                                        else -> scheme.outlineVariant.copy(alpha = 0.45f)
+                                    },
+                                ),
+                            ) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "第 $choice 周",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum",
+                                            fontWeight = if (selected || isActual) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            SheetCard {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("显示非本周课程", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        data.showNonCurrentWeekCourses,
+                        { model.setting(showNonCurrentWeekCoursesFlag, it) },
+                        enabled = !model.busy,
+                        modifier = Modifier.semantics { contentDescription = "显示非本周课程" },
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("显示非本周课程", Modifier.weight(1f))
-                Switch(data.showNonCurrentWeekCourses, { model.setting(showNonCurrentWeekCoursesFlag, it) },
-                    enabled = !model.busy, modifier = Modifier.semantics { contentDescription = "显示非本周课程" })
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { chooseWeek = false; chooseTerm = true }) { Text("切换学期") }
-                TextButton(onClick = { chooseWeek = false; editTerm = true }) { Text("学期设置") }
-                TextButton(onClick = { chooseWeek = false; history = true }) { Text("历史快照与对比") }
-                TextButton(onClick = { chooseWeek = false; open(Destination.Exams) }) { Text("查看完整考表") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WeekSheetActionTile(Icons.Rounded.CalendarMonth, "切换学期", Modifier.weight(1f)) {
+                        chooseWeek = false; chooseTerm = true
+                    }
+                    WeekSheetActionTile(Icons.Rounded.Event, "学期设置", Modifier.weight(1f)) {
+                        chooseWeek = false; editTerm = true
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WeekSheetActionTile(Icons.Rounded.History, "历史快照与对比", Modifier.weight(1f)) {
+                        chooseWeek = false; history = true
+                    }
+                    WeekSheetActionTile(Icons.Rounded.Description, "查看完整考表", Modifier.weight(1f)) {
+                        chooseWeek = false; open(Destination.Exams)
+                    }
+                }
             }
         }
     }
@@ -306,12 +361,32 @@ internal fun TimetableScreen(
         }
     }
     if (conflict.isNotEmpty()) {
-        ToolkitBottomSheet("时间冲突课次", { conflict = emptyList() }) {
+        ToolkitBottomSheet("时间冲突课次", { conflict = emptyList() }, subtitle = "请选择要查看的一项") {
             for (choice in conflict) {
                 val choose = { conflict = emptyList(); selectBlock(choice) }
                 when (choice) {
-                    is WeekBlock.Course -> SessionChoice(choice.session, choose)
-                    is WeekBlock.Test -> ToolkitCard(onClick = choose) { Text(choice.slot.exam.name); Text(choice.slot.exam.time) }
+                    is WeekBlock.Course -> SessionChoice(choice.session, colorOrder[choice.session.name] ?: 0, choose)
+                    is WeekBlock.Test -> {
+                        val warning = Meaning.Warning.colors()
+                        Surface(
+                            onClick = choose,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = LocalCardContainer.current,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Box(Modifier.width(4.dp).height(34.dp).clip(CircleShape).background(warning.accent))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(choice.slot.exam.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(choice.slot.exam.time, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                StatusPill("考试", Meaning.Warning)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -672,11 +747,47 @@ private fun SnapshotCaption(version: TimetableVersion, current: Boolean) {
 }
 
 @Composable
-private fun SessionChoice(session: ClassSession, open: () -> Unit) {
-    ToolkitCard(onClick = open, modifier = Modifier.semantics { contentDescription = "查看${session.name}课次详情" }) {
-        Text(session.name, style = MaterialTheme.typography.titleMedium)
-        Text(listOf(session.whenText, session.location).filter(String::isNotBlank).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall)
+private fun WeekSheetActionTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = LocalCardContainer.current,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(icon, null, Modifier.size(18.dp), tint = scheme.primary)
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SessionChoice(session: ClassSession, colorIndex: Int = 0, open: () -> Unit) {
+    val palette = TimetablePalette.colors(colorIndex)
+    Surface(
+        onClick = open,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查看${session.name}课次详情" },
+        shape = MaterialTheme.shapes.medium,
+        color = LocalCardContainer.current,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.width(4.dp).height(34.dp).clip(CircleShape).background(palette.container))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(session.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    listOf(session.whenText, session.location).filter(String::isNotBlank).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -686,35 +797,58 @@ internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(
     val palette = TimetablePalette.colors(colorIndex)
     ToolkitBottomSheet(session.name, close) {
         changeDetails()
-        Surface(shape = MaterialTheme.shapes.small, color = palette.container, contentColor = palette.content) {
+        Surface(shape = MaterialTheme.shapes.medium, color = palette.container, contentColor = palette.content) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                session.teachingType?.let { StatusPill(it.label, Meaning.Info) }
+                session.teachingType?.let { StatusPill(it.label, Meaning.Info, onTintedSurface = true) }
                 IconLine(Icons.Rounded.AccessTime, "${session.whenText} · ${session.timeText}")
             }
         }
-        if (weeks.isNotEmpty()) DetailValue("实际开课周次", formatWeeks(weeks))
-        if (session.adjusted) StatusPill("教务系统标记为调课", Meaning.Warning)
-        if (session.location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, session.location)
-        if (session.teacher.isNotBlank()) IconLine(Icons.Rounded.Person, session.teacher)
-        if (session.group.isNotBlank()) IconLine(Icons.Rounded.Groups, session.group)
-        if (session.rawTime.isNotBlank()) IconLine(Icons.Rounded.Description, "原始安排 ${session.rawTime}")
+        if (session.adjusted) {
+            SheetNoticeBox(Meaning.Warning) {
+                Text("教务系统标记为调课", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        val rows = buildList {
+            if (weeks.isNotEmpty()) add(Triple("实际开课周次", formatWeeks(weeks), Icons.Rounded.CalendarViewWeek))
+            if (session.location.isNotBlank()) add(Triple("上课地点", session.location, Icons.Rounded.LocationOn))
+            if (session.teacher.isNotBlank()) add(Triple("任课教师", session.teacher, Icons.Rounded.Person))
+            if (session.group.isNotBlank()) add(Triple("教学班 / 分组", session.group, Icons.Rounded.Groups))
+            if (session.rawTime.isNotBlank()) add(Triple("原始安排", session.rawTime, Icons.Rounded.Description))
+        }
+        if (rows.isNotEmpty()) {
+            SheetCard {
+                rows.forEachIndexed { index, (label, value, icon) ->
+                    SheetInfoRow(label, value, icon, divider = index > 0)
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun ExamDetails(exam: Exam, close: () -> Unit, changeDetails: @Composable () -> Unit = {}, fullSchedule: () -> Unit) {
-    ToolkitBottomSheet(exam.name, close, footer = {
-        Button(onClick = fullSchedule, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查看完整考表" }) {
-            Text("查看完整考表")
-        }
-    }) {
+    ToolkitBottomSheet(
+        title = exam.name,
+        dismiss = close,
+        subtitle = exam.examName.takeIf(String::isNotBlank),
+        headerBadge = { StatusPill("考试", Meaning.Warning) },
+        footer = {
+            Button(onClick = fullSchedule, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查看完整考表" }) {
+                Text("查看完整考表")
+            }
+        },
+    ) {
         changeDetails()
-        StatusPill("考试", Meaning.Warning)
-        IconLine(Icons.Rounded.AccessTime, exam.time)
-        IconLine(Icons.Rounded.LocationOn, exam.location.ifBlank { "考场待定" })
-        if (exam.method.isNotBlank()) DetailValue("考试方式", exam.method)
-        if (exam.examName.isNotBlank()) DetailValue("考试类别", exam.examName)
-        if (exam.note.isNotBlank()) IconLine(Icons.Rounded.Description, exam.note)
+        SheetCard {
+            SheetInfoRow("考试时间", exam.time, Icons.Rounded.AccessTime)
+            SheetInfoRow("考试地点", exam.location.ifBlank { "考场待定" }, Icons.Rounded.LocationOn, divider = true)
+            if (exam.method.isNotBlank()) SheetInfoRow("考试方式", exam.method, divider = true)
+        }
+        if (exam.note.isNotBlank()) {
+            SheetNoticeBox(Meaning.Info) {
+                IconLine(Icons.Rounded.Description, exam.note)
+            }
+        }
     }
 }
 
@@ -775,8 +909,24 @@ internal fun TermSettingsDialog(
     var date by rememberSaveable { mutableStateOf(initial?.toString()) }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    ToolkitBottomSheet(if (calendar) "选择第一周的周一" else "学期设置", close,
-        horizontalPadding = if (calendar) 0.dp else 20.dp) {
+    ToolkitBottomSheet(
+        if (calendar) "选择第一周的周一" else "学期设置",
+        close,
+        horizontalPadding = if (calendar) 0.dp else 20.dp,
+        footer = if (!calendar) ({
+            Button(
+                onClick = {
+                    val monday = date?.let(LocalDate::parse)
+                    val weeks = value.toIntOrNull()
+                    if (monday == null) error = "请选择第一周的周一"
+                    else if (weeks == null || weeks !in lastClassWeek..60) error = "总周数须为 $lastClassWeek–60"
+                    else save(monday, weeks)
+                },
+                enabled = !LocalBusy.current,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("确认") }
+        }) else null,
+    ) {
         if (calendar) {
             val default = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             val state = rememberDatePickerState(
@@ -797,18 +947,11 @@ internal fun TermSettingsDialog(
                 }) { Text("选择日期") }
             }
         } else {
-            FilledTonalButton(onClick = { calendar = true }) {
+            FilledTonalButton(onClick = { calendar = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Event, null, Modifier.padding(end = 8.dp))
                 Text(date ?: "选择第一周的周一")
             }
             InputField("学期总周数", value, { value = it }, KeyboardType.Number, error)
-            Button(onClick = {
-                val monday = date?.let(LocalDate::parse)
-                val weeks = value.toIntOrNull()
-                if (monday == null) error = "请选择第一周的周一"
-                else if (weeks == null || weeks !in lastClassWeek..60) error = "总周数须为 $lastClassWeek–60"
-                else save(monday, weeks)
-            }, enabled = !LocalBusy.current) { Text("确认") }
         }
     }
 }

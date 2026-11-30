@@ -60,7 +60,8 @@ class SyncStatusUiTest {
         val weekday = weekdays[today.dayOfWeek.value - 1]
         val week = runBlocking { store.load().terms.homeTermAt(today)?.weekAt(today) }
         assertCompleteLine("${today.monthValue}月${today.dayOfMonth}日")
-        assertCompleteLine(if (week == null) weekday else "$weekday · 第 $week 周")
+        assertCompleteLine(weekday)
+        if (week != null) assertCompleteLine("第 $week 周")
         compose.onNodeWithContentDescription("查看教务数据同步").performClick()
         compose.onNodeWithText("教务数据同步").assertIsDisplayed()
         compose.onNodeWithText("立即同步全部").assertIsDisplayed()
@@ -88,22 +89,25 @@ class SyncStatusUiTest {
         runBlocking { store.saveTimetable(timetable, monday, 16, null) }
         runBlocking(Dispatchers.Main) { model.startOnlineSave(CaptureBatch(timetable = timetable), emptyList()).await() }
 
-        val caption = "${weekdays[today.dayOfWeek.value - 1]} · 第 13 周"
-        waitFor(caption)
+        val weekday = weekdays[today.dayOfWeek.value - 1]
+        val weekText = "第 13 周"
+        waitFor(weekText)
         val dateBounds = assertCompleteLine("${today.monthValue}月${today.dayOfMonth}日")
-        val weekBounds = assertCompleteLine(caption)
+        val weekdayBounds = assertCompleteLine(weekday)
+        val weekBounds = assertCompleteLine(weekText)
         val sync = compose.onNodeWithContentDescription("已是最新，查看同步详情").assertHasClickAction().assertIsDisplayed()
         val settings = compose.onNodeWithContentDescription("设置").assertHasClickAction().assertIsDisplayed()
         val syncBounds = sync.getUnclippedBoundsInRoot()
         val settingsBounds = settings.getUnclippedBoundsInRoot()
-        assertTrue(dateBounds.bottom <= weekBounds.top)
-        assertEquals(dateBounds.left.value, weekBounds.left.value, 1f)
+        assertTrue(dateBounds.bottom <= weekdayBounds.top)
+        assertEquals(dateBounds.left.value, weekdayBounds.left.value, 1f)
+        assertTrue(weekdayBounds.right <= weekBounds.left && weekBounds.top < weekdayBounds.bottom && weekdayBounds.top < weekBounds.bottom)
         if (compose.activity.resources.configuration.screenWidthDp < 840) {
             assertTrue(maxOf(dateBounds.right, weekBounds.right) <= syncBounds.left)
             assertTrue(syncBounds.right <= settingsBounds.left)
         } else {
             assertTrue(syncBounds.right <= dateBounds.left)
-            assertTrue(settingsBounds.right <= weekBounds.left)
+            assertTrue(settingsBounds.right <= weekdayBounds.left)
         }
         sync.performClick()
         compose.onNodeWithText("教务数据同步").assertIsDisplayed()

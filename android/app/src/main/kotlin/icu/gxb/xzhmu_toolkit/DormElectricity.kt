@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -872,18 +873,32 @@ internal fun DormElectricityCard(
     signal: DormHomeSignal,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    focused: Boolean = false,
     onOpenSettings: () -> Unit,
 ) {
     if (!snapshot.configured) return
     val date = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA).withZone(campusZone) }
     val latest = snapshot.latest
     val alert = if (signal.depleted) ElectricityAlert(false, false) else signal.alert
+    val tone = when {
+        signal.depleted || alert.lowBalance -> HomeCardTone.AlertDanger
+        alert.lowTime || signal.usageChange?.increased == true -> HomeCardTone.AlertWarning
+        focused -> HomeCardTone.Focus
+        else -> HomeCardTone.Standard
+    }
     val accent = when {
-        signal.depleted -> Meaning.Danger.colors().accent
+        signal.depleted || alert.lowBalance -> Meaning.Danger.colors().accent
         signal.low || signal.usageChange?.increased == true -> Meaning.Warning.colors().accent
         else -> MaterialTheme.colorScheme.primary
     }
-    ToolkitCard(
+    val content = LocalContentColor.current
+    fun pillMeaning(preferred: Meaning): Meaning = when {
+        tone == HomeCardTone.AlertDanger && preferred == Meaning.Danger -> Meaning.Neutral
+        tone == HomeCardTone.AlertWarning && preferred == Meaning.Warning -> Meaning.Neutral
+        else -> preferred
+    }
+    HomeCardSurface(
+        tone = tone,
         onClick = onOpenSettings,
         modifier = Modifier.testTag("宿舍电量卡片").semantics { contentDescription = "宿舍电量设置" },
     ) {
@@ -892,20 +907,22 @@ internal fun DormElectricityCard(
             label = "宿舍电量",
             accent = accent,
             loading = refreshing,
+            onTintedSurface = tone.isTinted,
             badge = {
                 val days = if (signal.fresh) snapshot.remainingDays else null
                 when {
-                    !signal.fresh && latest != null -> StatusPill("最近读数", Meaning.Neutral)
-                    signal.depleted -> StatusPill("电量已耗尽", Meaning.Danger)
-                    alert.lowBalance -> StatusPill("余量告急", Meaning.Danger)
-                    alert.lowTime -> StatusPill("即将耗尽", Meaning.Warning)
-                    signal.usageChange?.increased == true -> StatusPill("用电增加", Meaning.Warning)
-                    days != null -> StatusPill(String.format(Locale.CHINA, "约 %.0f 天", days), Meaning.Info)
-                    snapshot.meterLabel.isNotBlank() -> StatusPill(snapshot.meterLabel, Meaning.Neutral)
+                    !signal.fresh && latest != null -> StatusPill("最近读数", Meaning.Neutral, onTintedSurface = tone.isTinted)
+                    signal.depleted -> StatusPill("电量已耗尽", pillMeaning(Meaning.Danger), onTintedSurface = tone.isTinted)
+                    alert.lowBalance -> StatusPill("余量告急", pillMeaning(Meaning.Danger), onTintedSurface = tone.isTinted)
+                    alert.lowTime -> StatusPill("即将耗尽", pillMeaning(Meaning.Warning), onTintedSurface = tone.isTinted)
+                    signal.usageChange?.increased == true -> StatusPill("用电增加", pillMeaning(Meaning.Warning), onTintedSurface = tone.isTinted)
+                    days != null -> StatusPill(String.format(Locale.CHINA, "约 %.0f 天", days), Meaning.Info, onTintedSurface = tone.isTinted)
+                    snapshot.meterLabel.isNotBlank() -> StatusPill(snapshot.meterLabel, Meaning.Neutral, onTintedSurface = tone.isTinted)
                 }
             },
         )
         if (latest != null) {
+            val activeContent = LocalContentColor.current
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AnimatedNumericText(
@@ -915,13 +932,24 @@ internal fun DormElectricityCard(
                     Text(
                         "≈ ${formatElectricityCost(latest.balance)}",
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (tone.isTinted) activeContent.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 2.dp),
                     )
                 }
                 IconButton(onClick = onRefresh, enabled = !refreshing) {
                     Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(20.dp))
                 }
+            }
+            if (snapshot.weeklyUsage.isNotEmpty()) {
+                val refDate = parseCollectedDate(snapshot.collectedAt)
+                    ?: Instant.ofEpochMilli(latest.time).atZone(campusZone).toLocalDate()
+                CompactWeeklyUsageChart(
+                    days = snapshot.weeklyUsage.takeLast(7),
+                    referenceDate = refDate,
+                    dailyUsage = snapshot.dailyUsage,
+                    increasedUsage = signal.usageChange?.increased == true,
+                    onTintedSurface = tone.isTinted,
+                )
             }
             if (signal.fresh) {
                 val change = signal.usageChange
@@ -948,18 +976,29 @@ internal fun DormElectricityCard(
             val bindingRestored = signal.fresh && snapshot.lastReboundAt == latest.time
             if (alert.hasAlert || bindingRestored) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (alert.lowBalance) StatusPill("电量低于 ${display(snapshot.thresholdKwh, 1)} 度", Meaning.Danger, Icons.Rounded.WarningAmber)
-                    if (alert.lowTime) StatusPill("预计不足 ${display(snapshot.thresholdDays, 1)} 天", Meaning.Warning, Icons.Rounded.NotificationsActive)
-                    if (bindingRestored) StatusPill("已自动恢复目标宿舍绑定", Meaning.Info)
+                    if (alert.lowBalance) StatusPill(
+                        "电量低于 ${display(snapshot.thresholdKwh, 1)} 度",
+                        pillMeaning(Meaning.Danger),
+                        Icons.Rounded.WarningAmber,
+                        onTintedSurface = tone.isTinted,
+                    )
+                    if (alert.lowTime) StatusPill(
+                        "预计不足 ${display(snapshot.thresholdDays, 1)} 天",
+                        pillMeaning(Meaning.Warning),
+                        Icons.Rounded.NotificationsActive,
+                        onTintedSurface = tone.isTinted,
+                    )
+                    if (bindingRestored) StatusPill("已自动恢复目标宿舍绑定", Meaning.Info, onTintedSurface = tone.isTinted)
                 }
             }
         } else {
+            val activeContent = LocalContentColor.current
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (refreshing) "正在获取宿舍电量…" else "点击右侧刷新按钮获取当前宿舍电量",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (tone.isTinted) activeContent.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 IconButton(onClick = onRefresh, enabled = !refreshing) {
                     Icon(Icons.Rounded.Refresh, "刷新宿舍电量", Modifier.size(20.dp))
@@ -970,6 +1009,84 @@ internal fun DormElectricityCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(snapshot.lastError, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = onRefresh, enabled = !refreshing) { Text("重试") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactWeeklyUsageChart(
+    days: List<DormDailyUsage>,
+    referenceDate: LocalDate?,
+    dailyUsage: Double?,
+    increasedUsage: Boolean,
+    onTintedSurface: Boolean,
+) {
+    val maxUse = (days.maxOfOrNull { it.use } ?: 0.0).coerceAtLeast(1.0)
+    val content = LocalContentColor.current
+    val scheme = MaterialTheme.colorScheme
+    val baseAccent = if (onTintedSurface) content else scheme.primary
+    val mutedText = if (onTintedSurface) content.copy(alpha = 0.72f) else scheme.onSurfaceVariant
+    val yesterdayDate = referenceDate?.minusDays(1)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (onTintedSurface) content.copy(alpha = 0.09f) else scheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("近 7 日用电", style = MaterialTheme.typography.labelSmall, color = mutedText)
+                dailyUsage?.let {
+                    Text(
+                        String.format(Locale.CHINA, "日均 %.2f 度", it),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = mutedText,
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().height(38.dp).semantics { contentDescription = "近 7 日用电迷你趋势" },
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                for (day in days) {
+                    val isToday = isReferenceDay(day, referenceDate)
+                    val isYesterday = yesterdayDate != null && isReferenceDay(day, yesterdayDate)
+                    val fraction = (day.use / maxUse).toFloat().coerceIn(0.14f, 1f)
+                    val barColor = when {
+                        isToday -> baseAccent
+                        isYesterday && increasedUsage && !onTintedSurface -> Meaning.Warning.colors().accent
+                        isYesterday && increasedUsage -> content.copy(alpha = 0.72f)
+                        else -> baseAccent.copy(alpha = 0.34f)
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                        Box(
+                            Modifier.fillMaxWidth(0.68f).fillMaxHeight(fraction).heightIn(min = 4.dp)
+                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                .background(barColor),
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (day in days) {
+                    val isToday = isReferenceDay(day, referenceDate)
+                    val wk = shortWeekday(day.weekday)
+                    val shortLabel = when {
+                        isToday -> "今"
+                        wk.startsWith("周") && wk.length >= 2 -> wk.substring(1, 2)
+                        else -> formatShortChartDate(day.date)
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isToday) baseAccent else mutedText,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1378,16 +1495,18 @@ private fun DormMonthDetailSheet(
             loading -> Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = "正在加载月度用电明细" })
             }
-            error != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(checkNotNull(error), color = MaterialTheme.colorScheme.error)
+            error != null -> SheetNoticeBox(Meaning.Danger) {
+                Text(checkNotNull(error))
                 FilledTonalButton(onClick = { retryTick++ }) { Text("重试") }
             }
             detail != null -> {
                 val loaded = checkNotNull(detail)
-                DetailValue(
-                    "本月合计",
-                    "${display(loaded.monthUse, 2)} 度（≈ ${formatElectricityCost(loaded.monthUse)}）",
-                )
+                SheetCard {
+                    SheetInfoRow(
+                        "本月合计",
+                        "${display(loaded.monthUse, 2)} 度（≈ ${formatElectricityCost(loaded.monthUse)}）",
+                    )
+                }
                 val maxDayUse = (loaded.days.maxOfOrNull { it.use } ?: 0.0).coerceAtLeast(1.0)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (loaded.days.isEmpty()) {
@@ -1395,9 +1514,11 @@ private fun DormMonthDetailSheet(
                     } else {
                         items(loaded.days.size, key = { loaded.days[it].date }) { index ->
                             val item = loaded.days[index]
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                DetailValue(item.date, "${display(item.use, 2)} 度 · ≈ ${formatElectricityCost(item.use)}")
-                                AnimatedProgress((item.use / maxDayUse).toFloat(), "${item.date} 用电量")
+                            SheetCard {
+                                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DetailValue(item.date, "${display(item.use, 2)} 度 · ≈ ${formatElectricityCost(item.use)}")
+                                    AnimatedProgress((item.use / maxDayUse).toFloat(), "${item.date} 用电量")
+                                }
                             }
                         }
                     }
@@ -1453,57 +1574,69 @@ private fun DormRoomPickerSheet(
         2 -> "选择楼层"
         else -> "选择房间"
     }
-    ToolkitBottomSheet(stepTitle, dismiss, scrollable = false, footer = if (step > 0) ({
-        TextButton(onClick = { step -= 1 }, enabled = !loading) { Text("返回上一级") }
-    }) else null) {
-        val breadcrumb = listOfNotNull(zone?.name, building?.name, floor?.name).take(step).joinToString(" › ")
-        if (breadcrumb.isNotBlank()) Text(breadcrumb, style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val breadcrumb = listOfNotNull(zone?.name, building?.name, floor?.name).take(step).joinToString(" › ")
+    ToolkitBottomSheet(
+        stepTitle,
+        dismiss,
+        scrollable = false,
+        subtitle = breadcrumb.takeIf(String::isNotBlank),
+        footer = if (step > 0) ({
+            TextButton(onClick = { step -= 1 }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text("返回上一级") }
+        }) else null,
+    ) {
         InputField("搜索名称", query, { query = it }, leadingIcon = Icons.Rounded.Search, imeAction = ImeAction.Search)
         when {
             loading -> Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = "正在加载宿舍列表" })
             }
-            error != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(checkNotNull(error), color = MaterialTheme.colorScheme.error)
+            error != null -> SheetNoticeBox(Meaning.Danger) {
+                Text(checkNotNull(error))
                 FilledTonalButton(onClick = { retryTick++ }) { Text("重试") }
             }
             else -> {
                 val visible = options.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+                val scheme = MaterialTheme.colorScheme
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                    if (visible.isEmpty()) item { Text("没有匹配的选项", Modifier.padding(12.dp)) }
-                    items(visible.size, key = { visible[it].id }) { index ->
-                        val item = visible[index]
-                        val selected = when (step) {
-                            0 -> item.id == zone?.id
-                            1 -> item.id == building?.id
-                            2 -> item.id == floor?.id
-                            else -> item.id == initial?.roomId
-                        }
-                        Surface(
-                            onClick = {
-                                when (step) {
-                                    0 -> { zone = item; building = null; floor = null; step = 1 }
-                                    1 -> { building = item; floor = null; step = 2 }
-                                    2 -> { floor = item; step = 3 }
-                                    else -> onSelected(
-                                        DormRoomTarget(
-                                            checkNotNull(zone).id, checkNotNull(zone).name,
-                                            checkNotNull(building).id, checkNotNull(building).name,
-                                            checkNotNull(floor).id, checkNotNull(floor).name,
-                                            item.id, item.name,
-                                        ),
+                    if (visible.isEmpty()) item { Text("没有匹配的选项", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
+                    else item {
+                        SheetCard {
+                            visible.forEachIndexed { index, item ->
+                                val selected = when (step) {
+                                    0 -> item.id == zone?.id
+                                    1 -> item.id == building?.id
+                                    2 -> item.id == floor?.id
+                                    else -> item.id == initial?.roomId
+                                }
+                                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp),
+                                    color = scheme.outlineVariant.copy(alpha = 0.4f))
+                                Surface(
+                                    onClick = {
+                                        when (step) {
+                                            0 -> { zone = item; building = null; floor = null; step = 1 }
+                                            1 -> { building = item; floor = null; step = 2 }
+                                            2 -> { floor = item; step = 3 }
+                                            else -> onSelected(
+                                                DormRoomTarget(
+                                                    checkNotNull(zone).id, checkNotNull(zone).name,
+                                                    checkNotNull(building).id, checkNotNull(building).name,
+                                                    checkNotNull(floor).id, checkNotNull(floor).name,
+                                                    item.id, item.name,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    color = if (selected) scheme.secondaryContainer.copy(alpha = 0.65f) else Color.Transparent,
+                                    contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                ) {
+                                    ListItem(
+                                        headlineContent = { Text(item.name) },
+                                        trailingContent = if (selected) ({
+                                            Icon(Icons.Rounded.Check, "已选中", tint = scheme.onSecondaryContainer)
+                                        }) else null,
+                                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                     )
                                 }
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                        ) {
-                            ListItem(
-                                headlineContent = { Text(item.name) },
-                                trailingContent = if (selected) ({ Icon(Icons.Rounded.Check, "已选中") }) else null,
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            )
+                            }
                         }
                     }
                 }

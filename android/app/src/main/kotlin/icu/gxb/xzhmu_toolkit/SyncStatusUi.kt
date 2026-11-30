@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -95,29 +97,35 @@ internal fun SyncStatusSheet(model: ToolkitModel, dismiss: () -> Unit, open: (De
         .filterNotNull().filter { it > 0 }.maxOrNull()
     val now = Instant.now()
     val busy = LocalBusy.current
-    ToolkitBottomSheet("教务数据同步", dismiss, footer = {
-        FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when (state.status) {
-                SyncIndicatorStatus.NeedsAuth -> Button(onClick = { open(Destination.SyncLogin) }, enabled = !busy) { Text("去登录数字徐医") }
-                SyncIndicatorStatus.PartialOrFailed -> {
-                    Button(onClick = { open(Destination.Sync) }, enabled = !busy) { Text("重试同步") }
-                    TextButton(onClick = { open(Destination.SyncLogin) }, enabled = !busy) { Text("重新登录数字徐医") }
-                }
-                SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession -> {
-                    Button(onClick = { open(Destination.Sync) }, enabled = !busy) { Text("切至前台查看") }
-                    TextButton(onClick = model::cancelBackgroundSync) { Text("取消后台同步") }
-                }
-                else -> {
-                    Button(onClick = { open(Destination.Sync) }, enabled = !busy) { Text("立即同步全部") }
-                    TextButton(onClick = { open(Destination.Settings) }, enabled = !busy) { Text("自动同步设置") }
+    ToolkitBottomSheet(
+        title = "教务数据同步",
+        dismiss = dismiss,
+        subtitle = last?.let { syncTime(it, now) } ?: "尚未同步",
+        headerBadge = { StatusPill(state.status.label, state.status.meaning) },
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                when (state.status) {
+                    SyncIndicatorStatus.NeedsAuth -> {
+                        Button(onClick = { open(Destination.SyncLogin) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("去登录数字徐医")
+                        }
+                    }
+                    SyncIndicatorStatus.PartialOrFailed -> {
+                        TextButton(onClick = { open(Destination.SyncLogin) }, enabled = !busy) { Text("重新登录数字徐医") }
+                        Button(onClick = { open(Destination.Sync) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("重试同步") }
+                    }
+                    SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession -> {
+                        TextButton(onClick = model::cancelBackgroundSync) { Text("取消后台同步") }
+                        Button(onClick = { open(Destination.Sync) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("切至前台查看") }
+                    }
+                    else -> {
+                        TextButton(onClick = { open(Destination.Settings) }, enabled = !busy) { Text("自动同步设置") }
+                        Button(onClick = { open(Destination.Sync) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("立即同步全部") }
+                    }
                 }
             }
-        }
-    }) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(last?.let { syncTime(it, now) } ?: "尚未同步", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            StatusPill(state.status.label, state.status.meaning)
-        }
+        },
+    ) {
         SessionSummary(state, now)
         for (term in pendingTerms) {
             ToolkitCard(onClick = { configuringTerm = term.term }) {
@@ -125,32 +133,57 @@ internal fun SyncStatusSheet(model: ToolkitModel, dismiss: () -> Unit, open: (De
                 Text("设置开学日期")
             }
         }
-        for (module in state.modules) {
-            val saved = checks[module.kind]
-            val historical = storedTimes[module.kind]
-            val checked = listOfNotNull(module.checkedAt, saved?.checkedAt, historical).maxOrNull()
-            val idle = state.status !in setOf(SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession)
-            val hasHistory = historical != null || (module.kind == CaptureKind.Plan && data?.rawPlan != null)
-            val restored = state.status != SyncIndicatorStatus.SyncingData && module.status == SyncStep.Pending && hasHistory
-            val summary = when {
-                idle && saved != null && module.status == SyncStep.Complete && saved.checkedAt == module.checkedAt -> saved.summary
-                module.summary.isNotBlank() -> module.summary
-                idle && saved != null -> saved.summary
-                restored -> "已同步"
-                else -> module.status.text
-            }
-            ToolkitCard(onClick = if (idle && !busy) ({ open(module.kind.destination) }) else null) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconLine(module.kind.icon, module.kind.label)
-                        checked?.let { Text(syncTime(it, now), style = MaterialTheme.typography.labelSmall) }
+        val idle = state.status !in setOf(SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession)
+        SheetCard {
+            state.modules.forEachIndexed { index, module ->
+                val saved = checks[module.kind]
+                val historical = storedTimes[module.kind]
+                val checked = listOfNotNull(module.checkedAt, saved?.checkedAt, historical).maxOrNull()
+                val hasHistory = historical != null || (module.kind == CaptureKind.Plan && data?.rawPlan != null)
+                val restored = state.status != SyncIndicatorStatus.SyncingData && module.status == SyncStep.Pending && hasHistory
+                val summary = when {
+                    idle && saved != null && module.status == SyncStep.Complete && saved.checkedAt == module.checkedAt -> saved.summary
+                    module.summary.isNotBlank() -> module.summary
+                    idle && saved != null -> saved.summary
+                    restored -> "已同步"
+                    else -> module.status.text
+                }
+                if (index > 0) {
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                }
+                Surface(
+                    onClick = { open(module.kind.destination) },
+                    enabled = idle && !busy,
+                    color = Color.Transparent,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            IconLine(module.kind.icon, module.kind.label)
+                            checked?.let {
+                                Text(syncTime(it, now), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        StatusPill(summary, module.status.meaning)
                     }
-                    StatusPill(summary, module.status.meaning)
                 }
             }
         }
-        if (state.status == SyncIndicatorStatus.Offline) Text("当前网络未满足后台联网条件。")
-        state.issues.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (state.status == SyncIndicatorStatus.Offline) {
+            SheetNoticeBox(Meaning.Neutral) {
+                Text("当前网络未满足后台联网条件。", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (state.issues.isNotEmpty()) {
+            SheetNoticeBox(Meaning.Danger) {
+                state.issues.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
     }
     pendingTerms.firstOrNull { it.term == configuringTerm }?.let { term ->
         val lastCourseWeek = term.sessions.lastWeek()

@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -186,28 +187,58 @@ private fun GradesScreen(
         val close = { correcting = false; hiding = false; selected = null }
         if (correcting) GradeEditor(GradeRow(raw, record, patch), data, close) { overrides ->
             model.setting(recordOverridesKey, overrides.toJson(), close)
-        } else ToolkitBottomSheet("成绩记录", close, footer = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { correcting = true }, modifier = Modifier.semantics { contentDescription = "修正成绩或学分" }) {
-                    Text("修正成绩/学分")
+        } else ToolkitBottomSheet(
+            title = record.name,
+            dismiss = close,
+            subtitle = listOf(record.key, record.semester).filter(String::isNotBlank).joinToString(" · "),
+            footer = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { hiding = true }, modifier = Modifier.semantics { contentDescription = "隐藏记录" }) {
+                        Text("隐藏记录", color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(onClick = { correcting = true }, modifier = Modifier.weight(1f).semantics { contentDescription = "修正成绩或学分" }) {
+                        Text("修正成绩/学分")
+                    }
                 }
-                TextButton(onClick = { hiding = true }, modifier = Modifier.semantics { contentDescription = "隐藏记录" }) {
-                    Text("隐藏记录", color = MaterialTheme.colorScheme.error)
+            },
+        ) {
+            if (record.degree || record.exempt || superseded) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { GradeBadges(record, superseded) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GradeMetricTile("成绩", record.cj ?: display(record.score, 1), Modifier.weight(1f))
+                GradeMetricTile("绩点", display(record.gradePoint), Modifier.weight(1f))
+                GradeMetricTile("学分", display(record.credit, 1), Modifier.weight(1f))
+            }
+            val extraRows = buildList {
+                if (!record.bfzcj.isNullOrBlank() && record.bfzcj != record.cj) add("百分制成绩" to record.bfzcj)
+                if (!record.cjbz.isNullOrBlank()) add("备注" to record.cjbz)
+            }
+            if (extraRows.isNotEmpty()) {
+                SheetCard {
+                    extraRows.forEachIndexed { index, (label, value) ->
+                        SheetInfoRow(label, value, divider = index > 0)
+                    }
                 }
             }
-        }) {
-            Heading(record.name)
-            Text(listOf(record.key, record.semester).filter(String::isNotBlank).joinToString(" · "))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { GradeBadges(record, superseded) }
-            DetailValue("成绩", record.cj ?: display(record.score, 1))
-            if (!record.bfzcj.isNullOrBlank() && record.bfzcj != record.cj) DetailValue("百分制成绩", record.bfzcj)
-            DetailValue("绩点", display(record.gradePoint))
-            DetailValue("学分", display(record.credit, 1))
-            if (!record.cjbz.isNullOrBlank()) DetailValue("备注", record.cjbz)
         }
         if (hiding) Confirm("隐藏记录", "隐藏后，此成绩记录将从统计中移除。", "确认隐藏", { hiding = false }) {
             val hidden = (patch ?: RecordPatch(record.recordKey, false, emptyMap())).copy(deleted = true)
             model.setting(recordOverridesKey, data.recordOverrides.withPatch(hidden).toJson(), close)
+        }
+    }
+}
+
+@Composable
+private fun GradeMetricTile(label: String, value: String, modifier: Modifier) {
+    SheetCard(modifier) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold),
+                maxLines = 1,
+            )
         }
     }
 }

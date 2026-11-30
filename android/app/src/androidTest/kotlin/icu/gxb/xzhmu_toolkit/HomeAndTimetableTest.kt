@@ -96,9 +96,11 @@ class HomeAndTimetableTest {
                 waitFor(if (hasRemainingClasses) "讲课" else "明日课程")
                 val width = compose.activity.resources.configuration.screenWidthDp
                 val dateTitle = compose.onNodeWithText("${now.monthValue}月${now.dayOfMonth}日").getUnclippedBoundsInRoot()
-                val weekCaption = compose.onNodeWithText("${weekdays[day - 1]} · 第 2 周").getUnclippedBoundsInRoot()
+                val weekCaption = compose.onNodeWithText(weekdays[day - 1]).getUnclippedBoundsInRoot()
+                val weekBadge = compose.onNodeWithText("第 2 周").getUnclippedBoundsInRoot()
                 assertTrue(dateTitle.bottom <= weekCaption.top)
                 assertEquals(dateTitle.left.value, weekCaption.left.value, 1f)
+                assertTrue(weekCaption.right <= weekBadge.left && weekBadge.top < weekCaption.bottom && weekCaption.top < weekBadge.bottom)
                 captureReviewScreen("polish-home")
                 compose.onNodeWithTag("首页内容").performScrollToNode(hasContentDescription("查看解剖学课次详情"))
                 compose.onNodeWithContentDescription("查看解剖学课次详情").performClick()

@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +12,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -20,7 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 
@@ -47,18 +50,37 @@ internal fun AttachedChangeSummary(changes: List<AcademicChange>) {
 }
 
 @Composable
-private fun ChangeRow(change: AcademicChange, showGpa: Boolean = false, open: () -> Unit) {
-    Surface(onClick = open, color = Color.Transparent, shape = MaterialTheme.shapes.small) {
-        Column(Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun ChangeRow(
+    change: AcademicChange,
+    showGpa: Boolean = false,
+    onTintedSurface: Boolean = false,
+    inCardContainer: Boolean = false,
+    open: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val content = LocalContentColor.current
+    val container = when {
+        onTintedSurface -> content.copy(alpha = 0.09f)
+        inCardContainer -> LocalCardContainer.current
+        isSystemInDarkTheme() -> scheme.surfaceContainer
+        else -> scheme.surfaceContainerLow
+    }
+    Surface(
+        onClick = open,
+        color = container,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusPill(change.action, change.tone)
-                Text(change.title, style = MaterialTheme.typography.titleSmall)
+                Text(change.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             val preview = change.details.firstOrNull { change.kind != CaptureKind.Grades || "GPA" !in it }
             if (preview != null) Text(preview, style = MaterialTheme.typography.bodyMedium)
             if (showGpa) {
                 change.details.filter { "GPA" in it }.forEach {
-                    Text(it, style = MaterialTheme.typography.bodySmall)
+                    Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = if (onTintedSurface) content.copy(alpha = 0.8f) else scheme.onSurfaceVariant)
                 }
             }
         }
@@ -69,25 +91,42 @@ private fun List<AcademicChange>.lastGradeInBatch() = filter { it.kind == Captur
     .associateBy { it.capturedAt to it.details.filter { line -> "GPA" in line } }.values.map { it.id }.toSet()
 
 @Composable
-internal fun HomeUpdates(changes: List<AcademicChange>, select: (AcademicChange) -> Unit, openAll: () -> Unit) {
-    ToolkitCard {
-        HomeSummaryCardHeader(Icons.Rounded.Sync, "教务更新")
+internal fun HomeUpdates(
+    changes: List<AcademicChange>,
+    focused: Boolean = false,
+    select: (AcademicChange) -> Unit,
+    openAll: () -> Unit,
+) {
+    val tone = if (focused) HomeCardTone.Focus else HomeCardTone.Standard
+    HomeCardSurface(tone) {
+        HomeSummaryCardHeader(
+            Icons.Rounded.Sync,
+            "教务更新",
+            onTintedSurface = tone.isTinted,
+            badge = { StatusPill("${changes.size} 项", Meaning.Info, onTintedSurface = tone.isTinted) },
+        )
         val previews = changes.take(3)
         val withGpa = previews.lastGradeInBatch()
-        previews.forEach { ChangeRow(it, it.id in withGpa) { select(it) } }
-        if (changes.size > 3) TextButton(onClick = openAll) { Text("查看全部 ${changes.size} 项更新") }
+        previews.forEach { ChangeRow(it, it.id in withGpa, onTintedSurface = tone.isTinted) { select(it) } }
+        if (changes.size > 3) TextButton(
+            onClick = openAll,
+            colors = if (tone.isTinted) ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)
+            else ButtonDefaults.textButtonColors(),
+        ) { Text("查看全部 ${changes.size} 项更新") }
     }
 }
 
 @Composable
-private fun ChangeDetails(change: AcademicChange, model: ToolkitModel) {
+private fun ChangeDetails(change: AcademicChange, model: ToolkitModel, showHeader: Boolean = true) {
     LaunchedEffect(change.id) {
         snapshotFlow { model.busy }.first { !it }
         model.update({ markChangesRead(listOf(change.id)) })
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatusPill(change.action, change.tone)
-        Text(change.kind.label, style = MaterialTheme.typography.labelLarge)
+    if (showHeader) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
+            StatusPill(change.action, change.tone)
+            Text(change.kind.label, style = MaterialTheme.typography.labelLarge)
+        }
     }
     change.details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
 }
@@ -96,18 +135,40 @@ private fun ChangeDetails(change: AcademicChange, model: ToolkitModel) {
 internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, model: ToolkitModel, close: () -> Unit,
     select: (AcademicChange) -> Unit, examSchedule: () -> Unit) {
     val attachments: @Composable (List<AcademicChange>) -> Unit = { changes ->
-        changes.firstOrNull()?.let { ChangeDetails(it, model) }
-        changes.drop(1).forEach { ChangeRow(it) { select(it) } }
+        changes.firstOrNull()?.let { first ->
+            SheetNoticeBox(first.tone) {
+                ChangeDetails(first, model)
+            }
+        }
+        changes.drop(1).forEach { ChangeRow(it, inCardContainer = true) { select(it) } }
     }
     when (detail) {
         is HomeDetail.Course -> SessionDetails(detail.item.session, colorIndex = colors[detail.item.session.name] ?: 0,
             changeDetails = { attachments(detail.changes) }, close = close)
         is HomeDetail.Examination -> ExamDetails(detail.exam, close, { attachments(detail.changes) }, examSchedule)
-        is HomeDetail.Update -> ToolkitBottomSheet(detail.change.title, close) { ChangeDetails(detail.change, model) }
-        is HomeDetail.Updates -> ToolkitBottomSheet("教务更新", close, scrollable = false) {
+        is HomeDetail.Update -> ToolkitBottomSheet(
+            title = detail.change.title,
+            dismiss = close,
+            subtitle = detail.change.kind.label,
+            headerBadge = { StatusPill(detail.change.action, detail.change.tone) },
+        ) {
+            SheetCard {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChangeDetails(detail.change, model, showHeader = false)
+                }
+            }
+        }
+        is HomeDetail.Updates -> ToolkitBottomSheet(
+            title = "教务更新",
+            dismiss = close,
+            scrollable = false,
+            headerBadge = { StatusPill("${detail.changes.size} 项", Meaning.Info) },
+        ) {
             val withGpa = detail.changes.lastGradeInBatch()
             LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(detail.changes, key = { it.id }) { change -> ChangeRow(change, change.id in withGpa) { select(change) } }
+                items(detail.changes, key = { it.id }) { change ->
+                    ChangeRow(change, change.id in withGpa, inCardContainer = true) { select(change) }
+                }
             }
         }
     }

@@ -41,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -83,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -91,6 +94,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -110,6 +114,7 @@ internal fun ToolkitScreen(
     titleContent: (@Composable () -> Unit)? = null,
     floatingActionButton: @Composable () -> Unit = {},
     loading: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val busy = LocalBusy.current
@@ -126,16 +131,25 @@ internal fun ToolkitScreen(
     }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = containerColor,
         contentWindowInsets = if (dockSpacing > 0.dp) {
             WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
         } else WindowInsets.safeDrawing,
         topBar = {
             Column {
-                TopAppBar(heading, navigationIcon = navigation, actions = {
-                    actions()
-                    rootActions()
-                }, scrollBehavior = scroll)
+                TopAppBar(
+                    heading,
+                    navigationIcon = navigation,
+                    actions = {
+                        actions()
+                        rootActions()
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = containerColor,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                    scrollBehavior = scroll,
+                )
                 if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在处理数据" })
             }
         },
@@ -207,9 +221,21 @@ internal fun DetailValue(label: String, value: String) {
 @Composable
 internal fun FloatingNavPill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier.testTag("悬浮导航"), CircleShape,
-        color = if (isSystemInDarkTheme()) colors.surfaceContainerHigh else colors.surfaceContainerLowest,
-        shadowElevation = 4.dp, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f))) {
+    val dark = isSystemInDarkTheme()
+    val pillShadow = Modifier.shadow(
+        elevation = if (dark) 1.dp else 2.dp,
+        shape = CircleShape,
+        clip = false,
+        ambientColor = if (dark) Color.Black.copy(alpha = 0.20f) else colors.onSurface.copy(alpha = 0.12f),
+        spotColor = if (dark) Color.Black.copy(alpha = 0.28f) else colors.onSurface.copy(alpha = 0.22f),
+    )
+    Surface(
+        modifier.then(pillShadow).testTag("悬浮导航"),
+        CircleShape,
+        color = if (dark) colors.surfaceContainerHigh else colors.surfaceContainerLowest,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = if (dark) 0.55f else 0.65f)),
+    ) {
         Row(Modifier.height(54.dp).padding(horizontal = 4.dp).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     }
@@ -301,13 +327,109 @@ internal val statusPillHorizontalPadding = 9.dp
 internal val toolkitCardContentPadding = 16.dp
 
 @Composable
-internal fun StatusPill(label: String, meaning: Meaning = Meaning.Neutral, icon: ImageVector? = null) {
+internal fun StatusPill(
+    label: String,
+    meaning: Meaning = Meaning.Neutral,
+    icon: ImageVector? = null,
+    onTintedSurface: Boolean = false,
+) {
     val colors = meaning.colors()
-    Surface(shape = CircleShape, color = colors.container, contentColor = colors.onContainer) {
+    val useInheritedTint = onTintedSurface && (meaning == Meaning.Info || meaning == Meaning.Neutral)
+    val container = if (useInheritedTint) LocalContentColor.current.copy(alpha = 0.13f) else colors.container
+    val content = if (useInheritedTint) LocalContentColor.current else colors.onContainer
+    Surface(shape = CircleShape, color = container, contentColor = content) {
         Row(Modifier.padding(horizontal = statusPillHorizontalPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             icon?.let { Icon(it, null, Modifier.size(13.dp)) }
             Text(label, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+internal enum class HomeCardTone { Standard, Focus, AlertWarning, AlertDanger }
+
+internal val HomeCardTone.isTinted get() = this != HomeCardTone.Standard
+
+@Composable
+internal fun HomeCardSurface(
+    tone: HomeCardTone = HomeCardTone.Standard,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val (container, contentColor, shape, border, padding) = when (tone) {
+        HomeCardTone.Standard -> HomeCardStyle(
+            container = LocalCardContainer.current,
+            contentColor = scheme.onSurface,
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
+            padding = toolkitCardContentPadding,
+        )
+        HomeCardTone.Focus -> HomeCardStyle(
+            container = scheme.primaryContainer,
+            contentColor = scheme.onPrimaryContainer,
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.14f)),
+            padding = 18.dp,
+        )
+        HomeCardTone.AlertWarning -> {
+            val warning = Meaning.Warning.colors()
+            HomeCardStyle(
+                container = warning.container,
+                contentColor = warning.onContainer,
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.dp, warning.accent.copy(alpha = 0.25f)),
+                padding = 18.dp,
+            )
+        }
+        HomeCardTone.AlertDanger -> HomeCardStyle(
+            container = scheme.errorContainer,
+            contentColor = scheme.onErrorContainer,
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.22f)),
+            padding = 18.dp,
+        )
+    }
+    val body: @Composable () -> Unit = {
+        Column(Modifier.padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+    if (onClick == null) Surface(modifier.fillMaxWidth(), shape, container, contentColor, border = border, content = body)
+    else Surface(onClick, modifier.fillMaxWidth(), shape = shape, color = container, contentColor = contentColor,
+        border = border, content = body)
+}
+
+private data class HomeCardStyle(
+    val container: Color,
+    val contentColor: Color,
+    val shape: androidx.compose.ui.graphics.Shape,
+    val border: BorderStroke,
+    val padding: Dp,
+)
+
+@Composable
+internal fun HomeMetaChip(
+    icon: ImageVector,
+    label: String,
+    onTintedSurface: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val content = LocalContentColor.current
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier,
+        shape = MaterialTheme.shapes.extraSmall,
+        color = if (onTintedSurface) content.copy(alpha = 0.10f) else scheme.surfaceContainerLow,
+        contentColor = if (onTintedSurface) content else scheme.onSurface,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(icon, null, Modifier.size(15.dp),
+                tint = if (onTintedSurface) content.copy(alpha = 0.82f) else scheme.onSurfaceVariant)
+            Text(label, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
         }
     }
 }
@@ -415,33 +537,133 @@ internal fun SettingsRow(
 
 @Composable
 internal fun ToolkitBottomSheet(
-    title: String, dismiss: () -> Unit, scrollable: Boolean = true, horizontalPadding: Dp = 20.dp,
+    title: String,
+    dismiss: () -> Unit,
+    scrollable: Boolean = true,
+    horizontalPadding: Dp = 20.dp,
+    subtitle: String? = null,
+    headerBadge: (@Composable () -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val busy = LocalBusy.current
     val contentRipple = LocalRippleConfiguration.current
+    val scheme = MaterialTheme.colorScheme
+    val sheetContainer = if (isSystemInDarkTheme()) scheme.surfaceContainer else scheme.surfaceContainerLow
     CompositionLocalProvider(LocalRippleConfiguration provides null) {
         ModalBottomSheet(
             onDismissRequest = { if (!busy) dismiss() },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             sheetGesturesEnabled = !busy,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = sheetContainer,
         ) {
             CompositionLocalProvider(LocalRippleConfiguration provides contentRipple) {
                 val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
-                Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = horizontalPadding).padding(bottom = 16.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = if (horizontalPadding == 0.dp) 16.dp else 0.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                        IconButton(onClick = dismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "关闭$title") }
+                Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = horizontalPadding).padding(bottom = 18.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = if (horizontalPadding == 0.dp) 16.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            subtitle?.takeIf(String::isNotBlank)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
+                        }
+                        headerBadge?.invoke()
+                        IconButton(
+                            onClick = dismiss,
+                            enabled = !busy,
+                            modifier = Modifier.semantics { contentDescription = "关闭$title" },
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                            }
+                        }
                     }
                     val body = if (footer == null) Modifier else Modifier.weight(1f, fill = false)
-                    Column(body.then(scroll).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-                    footer?.invoke(this)
+                    Column(
+                        body.then(scroll).fillMaxWidth().padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        content = content,
+                    )
+                    if (footer != null) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.45f))
+                            footer()
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun SheetCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = LocalCardContainer.current,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+internal fun SheetInfoRow(
+    label: String,
+    value: String,
+    icon: ImageVector? = null,
+    divider: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    if (divider) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        icon?.let { Icon(it, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant) }
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        Text(
+            value,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium),
+            color = scheme.onSurface,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+internal fun SheetNoticeBox(meaning: Meaning, content: @Composable ColumnScope.() -> Unit) {
+    val colors = meaning.colors()
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = colors.container,
+        contentColor = colors.onContainer,
+        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.22f)),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content)
     }
 }
 
@@ -452,26 +674,38 @@ internal fun <T> ToolkitPickerSheet(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val matches = choices.filter { label(it).contains(query.trim(), ignoreCase = true) }
+    val scheme = MaterialTheme.colorScheme
     ToolkitBottomSheet(title, dismiss, scrollable = false) {
         if (search) InputField("搜索", query, { query = it }, leadingIcon = Icons.Rounded.Search, imeAction = ImeAction.Search)
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-            if (matches.isEmpty()) item { Text("没有可选项", Modifier.padding(12.dp)) }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (matches.isEmpty()) item { Text("没有可选项", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
             for ((section, entries) in matches.groupBy { group?.invoke(it).orEmpty() }) {
                 if (section.isNotBlank()) item {
-                    Text(section, Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge)
+                    Text(section, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant)
                 }
-                items(entries.size) { index ->
-                    val option = entries[index]
-                    Surface(
-                        onClick = { select(option) },
-                        shape = MaterialTheme.shapes.small,
-                        color = if (option == current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                    ) {
-                        ListItem(
-                            headlineContent = { Text(label(option)) },
-                            trailingContent = if (option == current) ({ Icon(Icons.Rounded.Check, "已选中") }) else null,
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
+                item {
+                    SheetCard {
+                        entries.forEachIndexed { index, option ->
+                            val selected = option == current
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp),
+                                color = scheme.outlineVariant.copy(alpha = 0.4f))
+                            Surface(
+                                onClick = { select(option) },
+                                color = if (selected) scheme.secondaryContainer.copy(alpha = 0.65f) else Color.Transparent,
+                                contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                            ) {
+                                ListItem(
+                                    headlineContent = {
+                                        Text(label(option), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                                    },
+                                    trailingContent = if (selected) ({
+                                        Icon(Icons.Rounded.Check, "已选中", tint = scheme.onSecondaryContainer)
+                                    }) else null,
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -515,11 +749,12 @@ internal fun AnimatedProgress(
     label: String,
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = ProgressIndicatorDefaults.linearTrackColor,
+    modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     val progress by animateFloatAsState(value.coerceIn(0f, 1f), tween(360), label = label)
     LinearProgressIndicator(
         progress = { progress },
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        modifier = modifier.semantics { contentDescription = label },
         color = color,
         trackColor = trackColor,
         gapSize = 0.dp,
