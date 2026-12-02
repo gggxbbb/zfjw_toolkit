@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -65,7 +67,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
@@ -92,9 +96,9 @@ private fun GradesScreen(
     var sortByScore by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     var plansExpanded by rememberSaveable { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<GradeListEntry?>(null) }
-    var correcting by remember { mutableStateOf(false) }
-    var hiding by remember { mutableStateOf(false) }
+    var selected by rememberSaveable(stateSaver = gradeEntrySaver) { mutableStateOf<GradeListEntry?>(null) }
+    var correcting by rememberSaveable { mutableStateOf(false) }
+    var hiding by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val stats = remember(data.stats) { data.stats ?: computeStats(emptyList()) }
     val planned = remember(data.plan, stats) {
@@ -329,24 +333,45 @@ private fun GpaHero(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, t
             onTintedSurface = true,
             badge = { ScopeSegmentedToggle(degreeOnly, toggle) },
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GpaValue(
-                label = "总 GPA",
-                gpa = stats.all.gpa,
-                target = data.goals.getValue(Goal.TotalTarget),
-                modifier = Modifier.weight(1f),
-                active = !degreeOnly,
-            )
-            GpaValue(
-                label = "学位 GPA",
-                gpa = stats.degree.gpa,
-                target = data.goals.getValue(Goal.DegreeTarget),
-                modifier = Modifier.weight(1f).semantics {
-                    contentDescription = if (degreeOnly) "学位 GPA，查看全部课程" else "学位 GPA，仅看学位课"
-                },
-                onClick = toggle,
-                active = degreeOnly,
-            )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val textMeasurer = rememberTextMeasurer()
+            val valueStyle = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+            val labelStyle = MaterialTheme.typography.labelLarge
+            val differenceStyle = MaterialTheme.typography.labelMedium
+            val totalTarget = data.goals.getValue(Goal.TotalTarget)
+            val degreeTarget = data.goals.getValue(Goal.DegreeTarget)
+            val spacing = 10.dp
+            val fitsTwoColumns = with(LocalDensity.current) {
+                val contentWidth = (constraints.maxWidth - spacing.roundToPx()) / 2 - 2 * 12.dp.roundToPx()
+                fun fits(label: String, gpa: Double?, target: Double): Boolean {
+                    val labelWidth = textMeasurer.measure(label, labelStyle).size.width
+                    val valueWidth = textMeasurer.measure(display(gpa), valueStyle).size.width
+                    val badgeWidth = if (gpa == null) 0 else {
+                        textMeasurer.measure(gpaDifference(gpa, target), differenceStyle).size.width + 2 * statusPillHorizontalPadding.roundToPx()
+                    }
+                    return maxOf(labelWidth, valueWidth, badgeWidth) <= contentWidth
+                }
+                fits("总 GPA", stats.all.gpa, totalTarget) && fits("学位 GPA", stats.degree.gpa, degreeTarget)
+            }
+            val values: @Composable (Modifier) -> Unit = { tile ->
+                GpaValue("总 GPA", stats.all.gpa, totalTarget, tile,
+                    active = !degreeOnly)
+                GpaValue(
+                    label = "学位 GPA",
+                    gpa = stats.degree.gpa,
+                    target = degreeTarget,
+                    modifier = tile.semantics {
+                        contentDescription = if (degreeOnly) "学位 GPA，查看全部课程" else "学位 GPA，仅看学位课"
+                    },
+                    onClick = toggle,
+                    active = degreeOnly,
+                )
+            }
+            if (fitsTwoColumns) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) { values(Modifier.weight(1f)) }
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing)) { values(Modifier.fillMaxWidth()) }
+            }
         }
     }
 }
@@ -354,7 +379,6 @@ private fun GpaHero(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, t
 @Composable
 private fun ScopeSegmentedToggle(degreeOnly: Boolean, toggle: () -> Unit) {
     val content = LocalContentColor.current
-    val scheme = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
         color = content.copy(alpha = 0.12f),
@@ -365,7 +389,7 @@ private fun ScopeSegmentedToggle(degreeOnly: Boolean, toggle: () -> Unit) {
                 "仅看学位课",
                 selected = degreeOnly,
                 modifier = Modifier.semantics { contentDescription = "仅看学位课" },
-                onClick = toggle,
+                onClick = { if (!degreeOnly) toggle() },
             )
         }
     }
@@ -562,6 +586,11 @@ private fun Distribution(counts: List<Int>, degreeOnly: Boolean) {
 }
 
 private data class GradeListEntry(val record: CourseRecord, val superseded: Boolean)
+
+private val gradeEntrySaver = listSaver<GradeListEntry?, String>(
+    save = { entry -> entry?.let { listOf(it.record.toJson().toString(), it.superseded.toString()) }.orEmpty() },
+    restore = { (record, superseded) -> GradeListEntry(CourseRecord.fromJson(JSONObject(record)), superseded.toBooleanStrict()) },
+)
 
 @Composable
 private fun GradeRecordRow(entry: GradeListEntry, open: () -> Unit) {

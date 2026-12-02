@@ -19,7 +19,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -31,7 +33,7 @@ class SecondaryScreensTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun switchesThemeAndKeepsSettingsEditorAndBackupReachable() = withStore { store ->
+    fun switchesThemeAndKeepsSettingsEditorAndBackupReachable() = withStore { store, _ ->
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         runBlocking { store.setSetting(dynamicColorFlag, true) }
         reload()
@@ -54,7 +56,7 @@ class SecondaryScreensTest {
     }
 
     @Test
-    fun editsRecordsAndPlanAndExpandsCompletedExams() = withStore { store ->
+    fun editsRecordsAndPlanAndExpandsCompletedExams() = withStore { store, _ ->
         val today = LocalDate.now(campusZone)
         runBlocking {
             store.saveExams(ExamCapture("2026-1", "2026 学年第一学期", listOf(
@@ -100,13 +102,36 @@ class SecondaryScreensTest {
         compose.onNodeWithText("外科学考试").assertIsDisplayed()
     }
 
-    private fun withStore(test: (ToolkitStore) -> Unit) {
+    @Test
+    fun opensTheCurrentTermsUndatedExamFromHome() = withStore { store, dao ->
+        val monday = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val timetable = TimetableCapture("2026/3", "秋季学期", listOf(ClassSession("诊断学", 1, 1, 1, 2)))
+        val pending = Exam("E1", "诊断学期末考核", "时间待定", "", "", "", "", "")
+        runBlocking {
+            dao.clearExams()
+            store.saveTimetable(timetable, monday, 18, null)
+            store.saveExams(ExamCapture("2027/3", "下一学年", emptyList()))
+            store.saveExams(ExamCapture(timetable.term, timetable.label, listOf(pending)))
+        }
+        reload()
+        val summary = "1 场考试时间待定"
+        val grid = compose.onNodeWithTag("首页内容")
+        grid.performScrollToNode(hasText(summary))
+        compose.onNodeWithText(summary).assertIsDisplayed()
+        compose.onNodeWithContentDescription("查看完整考表").performClick()
+        compose.onNodeWithText("秋季学期").assertIsDisplayed()
+        compose.onNodeWithText("待定 1 场").assertIsDisplayed()
+        compose.onNodeWithTag("考表内容").performScrollToNode(hasText(pending.name))
+        compose.onNodeWithText(pending.name).assertIsDisplayed()
+    }
+
+    private fun withStore(test: (ToolkitStore, ToolkitDao) -> Unit) {
         val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
         try {
             val store = ToolkitStore(database)
             val before = runBlocking { store.exportBackup() }
             try {
-                test(store)
+                test(store, database.dao())
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }

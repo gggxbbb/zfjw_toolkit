@@ -25,8 +25,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -35,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 
 internal data class GradeRow(val raw: CourseRecord?, val record: CourseRecord, val patch: RecordPatch?) {
     val hidden get() = patch?.deleted == true
@@ -43,6 +46,40 @@ internal data class GradeRow(val raw: CourseRecord?, val record: CourseRecord, v
 private data class PlanRow(val raw: PlannedCourse?, val course: PlannedCourse, val patch: PlanCoursePatch?) {
     val hidden get() = patch?.deleted == true
 }
+
+private val gradeRowSaver = listSaver<GradeRow?, String>(
+    save = { row ->
+        if (row == null) emptyList() else listOf(
+            row.raw?.toJson()?.toString().orEmpty(),
+            row.record.toJson().toString(),
+            row.patch?.toJson()?.toString().orEmpty(),
+        )
+    },
+    restore = { (raw, record, patch) ->
+        GradeRow(
+            raw.takeIf(String::isNotEmpty)?.let { CourseRecord.fromJson(JSONObject(it)) },
+            CourseRecord.fromJson(JSONObject(record)),
+            patch.takeIf(String::isNotEmpty)?.let { RecordPatch.fromJson(JSONObject(it)) },
+        )
+    },
+)
+
+private val planRowSaver = listSaver<PlanRow?, String>(
+    save = { row ->
+        if (row == null) emptyList() else listOf(
+            row.raw?.toJson()?.toString().orEmpty(),
+            row.course.toJson().toString(),
+            row.patch?.toJson()?.toString().orEmpty(),
+        )
+    },
+    restore = { (raw, course, patch) ->
+        PlanRow(
+            raw.takeIf(String::isNotEmpty)?.let { PlannedCourse.fromJson(JSONObject(it)) },
+            PlannedCourse.fromJson(JSONObject(course)),
+            patch.takeIf(String::isNotEmpty)?.let { PlanCoursePatch.fromJson(JSONObject(it)) },
+        )
+    },
+)
 
 private enum class ManagementFilter(val label: String) {
     All("全部"), Degree("学位课"), Edited("已修改"), Added("手动新增"), Hidden("已隐藏");
@@ -60,8 +97,8 @@ private enum class ManagementFilter(val label: String) {
 internal fun ManagementScreen(data: ToolkitData, model: ToolkitModel, plan: Boolean, back: () -> Unit, initiallyHidden: Boolean = false) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(if (initiallyHidden) ManagementFilter.Hidden else ManagementFilter.All) }
-    var gradeEditor by remember { mutableStateOf<GradeRow?>(null) }
-    var planEditor by remember { mutableStateOf<PlanRow?>(null) }
+    var gradeEditor by rememberSaveable(stateSaver = gradeRowSaver) { mutableStateOf<GradeRow?>(null) }
+    var planEditor by rememberSaveable(stateSaver = planRowSaver) { mutableStateOf<PlanRow?>(null) }
     var planInfo by rememberSaveable { mutableStateOf(false) }
     val gradeRows = remember(data) {
         val patches = data.recordOverrides.patches.associateBy(RecordPatch::key)
@@ -185,6 +222,10 @@ private val gradeIdentityFields = mapOf("kcmc" to "课程名称", "kch" to "课�
 private val yearCode = Regex("""\d{4}""")
 private val termCode = Regex("""\d+""")
 private val chineseTerms = mapOf("一" to "1", "二" to "2", "三" to "3")
+private val gradeInputSaver = listSaver<SnapshotStateMap<String, String>, String>(
+    save = { fields -> recordFields.map(fields::getValue) },
+    restore = { values -> mutableStateMapOf(*recordFields.zip(values).toTypedArray()) },
+)
 
 @Composable
 internal fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, save: (RecordOverrides) -> Unit) {
@@ -193,7 +234,7 @@ internal fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, 
     val item = row.record
     val original = raw?.toJson()
     val newItem = raw == null && item.key.isEmpty()
-    val input = remember(row) {
+    val input = rememberSaveable(row, saver = gradeInputSaver) {
         val json = item.toJson()
         mutableStateMapOf(*recordFields.map { it to json.text(it) }.toTypedArray())
     }

@@ -126,11 +126,6 @@ private fun relativeDate(date: LocalDateTime, today: LocalDate): String {
     return "$day ${date.format(shortTime)}"
 }
 
-private fun List<ExamSchedule>.timedExams() =
-    flatMap { schedule -> schedule.exams.map { schedule.id to it } }
-        .filter { (_, exam) -> exam.start != null && exam.end?.isAfter(exam.start) == true }
-        .sortedBy { it.second.start }
-
 @Composable
 internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
     val now by produceState(LocalDateTime.now(campusZone)) {
@@ -169,8 +164,8 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     val courseColors = remember(schedules) {
         courseColorOrder(schedules.orEmpty().values.filterNotNull().flatten().map(CampusClass::session))
     }
-    val nextExam = remember(data.exams) { data.exams.timedExams() }.firstOrNull { (_, exam) -> checkNotNull(exam.end) > now }
-    val priorityExam = nextExam?.second?.start?.let { it <= now.plusHours(48) } == true
+    val (examSchedule, nextExam) = remember(data.exams, data.terms, now) { data.examAgenda(now) }
+    val priorityExam = nextExam?.start?.let { it <= now.plusHours(48) } == true
     val classes = when (agenda) {
         is HomeAgenda.Today -> agenda.classes
         is HomeAgenda.Tomorrow -> agenda.classes + listOfNotNull(agenda.next)
@@ -179,7 +174,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     val classChanges = remember(classes, data.unreadChanges) {
         classes.associateWith { item -> data.unreadChanges.filter { it.term == item.termId && it.afterSession == item.session } }
     }
-    val examChanges = data.unreadChanges.filter { nextExam != null && it.term == nextExam.first && it.afterExam == nextExam.second }
+    val examChanges = data.unreadChanges.filter { nextExam != null && it.term == examSchedule?.id && it.afterExam == nextExam }
     val attached = classChanges.values.flatten().toSet() + examChanges
     val updates = data.unreadChanges.filterNot { it in attached }.sortedBy { it.kind != CaptureKind.Grades }
     var selection by remember { mutableStateOf<HomeDetail?>(null) }
@@ -231,9 +226,9 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
                             HomeCard.Classes -> HomeClasses(agenda, now, classChanges, courseColors, scheduleError,
                                 focused, { attempt++ }, { open(Destination.Sync) }, showTimetable, showCourse)
                             HomeCard.Exam -> {
-                                if (nextExam == null) EmptyExamCard(data.exams.isEmpty()) { open(Destination.Exams) }
-                                else NextExam(nextExam.second, now, priorityExam, examChanges, focused, { open(Destination.Exams) }) {
-                                    selection = HomeDetail.Examination(nextExam.second, examChanges)
+                                if (nextExam == null) ExamScheduleSummary(examSchedule) { open(Destination.Exams) }
+                                else NextExam(nextExam, now, priorityExam, examChanges, focused, { open(Destination.Exams) }) {
+                                    selection = HomeDetail.Examination(nextExam, examChanges)
                                 }
                             }
                             HomeCard.Updates -> HomeUpdates(updates, focused, { selection = HomeDetail.Update(it) },
@@ -245,16 +240,9 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
                                     onDismiss = { updateStore.dismiss(update.tag) },
                                 )
                             }
-                            HomeCard.PendingTerm -> {
-                                val tone = if (focused) HomeCardTone.Focus else HomeCardTone.Standard
-                                HomeCardSurface(tone) {
-                                    HomeSummaryCardHeader(Icons.Rounded.CalendarMonth, "待设置学期", onTintedSurface = tone.isTinted)
-                                    for (pending in data.pendingTimetables) {
-                                        Text(pending.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        FilledTonalButton(onClick = { configure = pending.term }) { Text("设置开学日期") }
-                                    }
-                                }
-                            }
+                            HomeCard.PendingTerm -> PendingTermsCard(
+                                data.pendingTimetables, tone = if (focused) HomeCardTone.Focus else HomeCardTone.Standard,
+                            ) { configure = it }
                         }
                     }
                 }
@@ -268,6 +256,25 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     data.pendingTimetables.firstOrNull { it.term == configure }?.let { pending ->
         TermSettingsDialog(null, pending.sessions.lastWeek(), pending.sessions.lastWeek(), { configure = null }) { monday, weeks ->
             model.update({ configurePendingTerm(pending.term, monday, weeks) }) { configure = null }
+        }
+    }
+}
+
+@Composable
+internal fun PendingTermsCard(
+    terms: List<PendingTimetable>,
+    modifier: Modifier = Modifier,
+    tone: HomeCardTone = HomeCardTone.Standard,
+    configure: (String) -> Unit,
+) {
+    HomeCardSurface(tone, modifier) {
+        HomeSummaryCardHeader(Icons.Rounded.CalendarMonth, "待设置学期", onTintedSurface = tone.isTinted)
+        for (pending in terms) {
+            Text(pending.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            FilledTonalButton(
+                onClick = { configure(pending.term) },
+                modifier = Modifier.semantics { contentDescription = "设置${pending.label}开学日期" },
+            ) { Text("设置开学日期") }
         }
     }
 }
@@ -309,32 +316,31 @@ internal fun HomeSummaryCardHeader(
     badge: (@Composable () -> Unit)? = null,
 ) {
     val content = LocalContentColor.current
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(9.dp),
-            color = if (onTintedSurface) content.copy(alpha = 0.12f) else accent.copy(alpha = 0.12f),
-            modifier = Modifier.size(30.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(17.dp), tint = if (onTintedSurface) content else accent)
-            }
-        }
         Row(
-            Modifier.weight(1f),
+            Modifier.padding(end = if (badge != null) 10.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = if (onTintedSurface) content.copy(alpha = 0.12f) else accent.copy(alpha = 0.12f),
+                modifier = Modifier.size(30.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(17.dp), tint = if (onTintedSurface) content else accent)
+                }
+            }
             Text(
                 label,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = if (onTintedSurface) content.copy(alpha = 0.84f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (loading) {
                 CircularProgressIndicator(
@@ -606,12 +612,21 @@ private fun ClassRows(items: List<CampusClass>, changes: Map<CampusClass, List<A
 }
 
 @Composable
-private fun EmptyExamCard(unsynced: Boolean, open: () -> Unit) {
+private fun ExamScheduleSummary(schedule: ExamSchedule?, open: () -> Unit) {
+    val pendingCount = schedule?.exams.orEmpty().count { it.start == null }
     HomeCardSurface(onClick = open, modifier = Modifier.semantics { contentDescription = "查看完整考表" }) {
-        HomeSummaryCardHeader(Icons.Rounded.CalendarMonth, "最近一场考试") {
-            StatusPill(if (unsynced) "去同步" else "查看全部", Meaning.Neutral)
+        HomeSummaryCardHeader(Icons.Rounded.CalendarMonth, "考试安排") {
+            StatusPill("查看考表", Meaning.Neutral)
         }
-        Text(if (unsynced) "尚未同步考表" else "暂无待考安排", style = MaterialTheme.typography.titleMedium)
+        val message = when {
+            schedule == null -> "尚未同步考表"
+            pendingCount > 0 -> "$pendingCount 场考试时间待定"
+            else -> "暂无待考安排"
+        }
+        Text(message, style = MaterialTheme.typography.titleMedium)
+        if (pendingCount > 0 && schedule != null) {
+            Text(schedule.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -727,8 +742,9 @@ internal fun ExamsScreen(
             value = LocalDateTime.now(campusZone)
         }
     }
-    val initialTerm = remember(data.exams) { data.exams.timedExams().firstOrNull { checkNotNull(it.second.end) > now }?.first }
-    val schedule = data.exams.firstOrNull { it.id == (choice ?: initialTerm) } ?: data.exams.firstOrNull()
+    val schedule = remember(data.exams, data.terms, choice, now) {
+        data.exams.firstOrNull { it.id == choice } ?: data.examAgenda(now).schedule
+    }
     val today = now.toLocalDate()
     val exams = schedule?.exams.orEmpty().sortedBy { it.start ?: LocalDateTime.MAX }
     val upcoming = exams.filter { it.end?.isAfter(now) == true }
@@ -751,6 +767,7 @@ internal fun ExamsScreen(
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             StatusPill("即将 ${upcoming.size} 场", Meaning.Info)
+                            if (pending.isNotEmpty()) StatusPill("待定 ${pending.size} 场", Meaning.Info)
                             StatusPill("已结束 ${past.size} 场")
                             Text("同步于 ${instantLabel(schedule.checkedAt)}", Modifier.align(Alignment.CenterVertically),
                                 style = MaterialTheme.typography.labelSmall)

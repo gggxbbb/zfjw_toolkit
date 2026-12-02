@@ -4,13 +4,19 @@ import android.graphics.Typeface
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +63,7 @@ internal fun shortSemester(label: String): String {
 
 @Composable
 internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
+    var showValues by rememberSaveable { mutableStateOf(false) }
     val producer = remember { CartesianChartModelProducer() }
     LaunchedEffect(points) {
         producer.runTransaction {
@@ -125,8 +132,18 @@ internal fun SemesterChart(points: List<Pair<String, Double>>, target: Double) {
                 decorations = decorations,
             ),
             producer,
-            Modifier.fillMaxWidth().height(190.dp).semantics { contentDescription = "按学期排列的 GPA 趋势图，目标 ${display(target)}" },
+            Modifier.fillMaxWidth().height(190.dp).semantics {
+                contentDescription = "按学期排列的 GPA 趋势图，目标 ${display(target)}"
+                onClick(label = "查看各学期 GPA") { showValues = true; true }
+            },
             scrollState = rememberVicoScrollState(scrollEnabled = points.size > 6),
         )
+    }
+    if (showValues) {
+        ToolkitBottomSheet("各学期 GPA", dismiss = { showValues = false }) {
+            for ((semester, gpa) in points) {
+                Text("${semester.ifBlank { "未标注学期" }}，GPA ${display(gpa)}", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
     }
 }

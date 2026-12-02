@@ -10,6 +10,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -66,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -109,6 +112,7 @@ internal fun TimetableScreen(
     var chooseTerm by rememberSaveable { mutableStateOf(false) }
     var chooseWeek by rememberSaveable { mutableStateOf(false) }
     var editTerm by rememberSaveable { mutableStateOf(false) }
+    var pendingTermId by rememberSaveable { mutableStateOf<String?>(null) }
     var history by rememberSaveable { mutableStateOf(false) }
     var viewed by rememberSaveable { mutableStateOf<String?>(null) }
     var compared by rememberSaveable { mutableStateOf<String?>(null) }
@@ -209,6 +213,15 @@ internal fun TimetableScreen(
                     maxWidth = if (showingWeek) Dp.Infinity else 1120.dp,
                     horizontalPadding = if (showingWeek) 0.dp else 16.dp,
                 ) {
+                if (!history && data.pendingTimetables.isNotEmpty()) {
+                    item(key = "pending-terms") {
+                        PendingTermsCard(
+                            data.pendingTimetables,
+                            modifier = if (showingWeek) Modifier.padding(horizontal = 16.dp) else Modifier,
+                        ) { pendingTermId = it }
+                    }
+                    if (term == null) return@Content
+                }
                 when {
                     term == null -> item {
                         EmptyStateCard("暂无课表", "同步后可离线查看每周课次。", Icons.Rounded.CalendarViewWeek) {
@@ -261,6 +274,16 @@ internal fun TimetableScreen(
                     }
                 }
             }
+            }
+        }
+    }
+    data.pendingTimetables.firstOrNull { it.term == pendingTermId }?.let { pending ->
+        val lastWeek = pending.sessions.lastWeek()
+        TermSettingsDialog(null, lastWeek, lastWeek, { pendingTermId = null }) { monday, weeks ->
+            model.update({ configurePendingTerm(pending.term, monday, weeks) }) {
+                model.selectedTerm = pending.term
+                model.selectedWeek = null
+                pendingTermId = null
             }
         }
     }
@@ -634,6 +657,29 @@ private fun WeekTile(block: WeekBlock, related: List<WeekBlock>, orders: Map<Str
 }
 
 @Composable
+private fun WeekBlockContent(
+    modifier: Modifier,
+    conflicts: Int,
+    content: @Composable BoxWithConstraintsScope.() -> Unit,
+) {
+    Column(modifier) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds(), content = content)
+        if (conflicts > 1) {
+            val colors = MaterialTheme.colorScheme
+            Text(
+                "×$conflicts",
+                Modifier.align(Alignment.End).background(colors.inverseSurface, CircleShape).padding(horizontal = 3.dp),
+                color = colors.inverseOnSurface,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
 private fun CourseBlock(
     session: ClassSession, palette: CourseColors, bounds: Modifier, related: Int = 1, grouped: Boolean = false,
     weeks: List<Int> = emptyList(), open: () -> Unit,
@@ -651,9 +697,8 @@ private fun CourseBlock(
         color = palette.container, contentColor = palette.content,
         shape = RoundedCornerShape(8.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxHeight().padding(horizontal = 4.dp, vertical = 3.dp)) {
+        WeekBlockContent(Modifier.fillMaxHeight().padding(horizontal = 4.dp, vertical = 3.dp), if (grouped) related else 1) {
             val lineHeight = with(LocalDensity.current) { 12.5.sp.toDp() }
-            val textHeight = maxHeight - if (grouped) 10.dp else 0.dp
             val details = buildAnnotatedString {
                 withStyle(ParagraphStyle(lineHeight = 12.5.sp)) {
                     if (weeks.isNotEmpty()) {
@@ -678,9 +723,7 @@ private fun CourseBlock(
             }
             Text(details, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold, lineHeight = 12.5.sp),
-                maxLines = (textHeight / lineHeight).toInt().coerceAtLeast(1), overflow = TextOverflow.Ellipsis)
-            if (grouped) Text("×$related", Modifier.align(Alignment.BottomEnd).background(Color.White.copy(alpha = 0.23f), CircleShape)
-                .padding(horizontal = 2.dp), fontSize = 8.sp, lineHeight = 9.sp, color = Color.White)
+                maxLines = (maxHeight / lineHeight).toInt().coerceAtLeast(1), overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -691,16 +734,17 @@ private fun ExamBlock(exam: Exam, bounds: Modifier, related: Int, open: () -> Un
     Surface(onClick = open, modifier = bounds.padding(1.dp).semantics {
         contentDescription = "查看${exam.name}考试详情" + if (related > 1) "，$related 项时间冲突" else ""
     }, color = colors.container, contentColor = colors.onContainer, shape = RoundedCornerShape(8.dp)) {
-        BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth().drawBehind {
+        WeekBlockContent(Modifier.fillMaxHeight().fillMaxWidth().drawBehind {
             drawRoundRect(colors.accent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
                 style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()))))
-        }.padding(horizontal = 4.dp, vertical = 3.dp)) {
+        }.padding(horizontal = 4.dp, vertical = 3.dp), related) {
             val availableHeight = maxHeight
+            val inlineExamLabel = related > 1 && availableHeight < with(LocalDensity.current) { 40.sp.toDp() }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("考", Modifier.background(colors.onContainer, CircleShape).padding(horizontal = 3.dp),
+                if (!inlineExamLabel) Text("考", Modifier.background(colors.onContainer, CircleShape).padding(horizontal = 3.dp),
                     color = colors.container, fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    exam.name,
+                    if (inlineExamLabel) "考 · ${exam.name}" else exam.name,
                     fontSize = 11.sp,
                     lineHeight = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -715,14 +759,6 @@ private fun ExamBlock(exam: Exam, bounds: Modifier, related: Int, open: () -> Un
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (related > 1) Text(
-                "×$related",
-                Modifier.align(Alignment.BottomEnd)
-                    .background(colors.onContainer.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 3.dp),
-                fontSize = 8.sp,
-                lineHeight = 9.sp,
-            )
         }
     }
 }

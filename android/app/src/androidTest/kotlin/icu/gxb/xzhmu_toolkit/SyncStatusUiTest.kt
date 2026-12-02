@@ -171,7 +171,11 @@ class SyncStatusUiTest {
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val course = ClassSession("医学导论", 1, 1, 1, 2, location = "教学楼")
         val timetable = TimetableCapture("2026/3", "第一学期", listOf(course))
-        runBlocking { store.saveTimetable(timetable, monday, 16, null) }
+        runBlocking {
+            store.setSetting(autoSyncOnLaunchFlag, false)
+            store.setSetting(keepSessionAliveFlag, false)
+            store.saveTimetable(timetable, monday, 16, null)
+        }
         val grade = CourseRecord(kch = "MED01", kcmc = "医学导论", xf = "3", cj = "85")
         val changed = timetable.copy(sessions = listOf(course.copy(location = "实验楼")))
         val batch = CaptureBatch(grades = listOf(grade), timetable = changed)
@@ -190,6 +194,8 @@ class SyncStatusUiTest {
         assertEquals(2, runBlocking { store.timetableHistory(timetable.term).size })
         assertEquals(listOf(grade), saved.rawGrades)
         assertEquals(1, saved.unreadChanges.count { it.kind == CaptureKind.Timetable && it.term == timetable.term })
+        runBlocking(Dispatchers.Main) { model.checkBackgroundOnForeground() }
+        assertEquals(SyncIndicatorStatus.PartialOrFailed, compose.runOnIdle { model.backgroundSync.status })
         compose.onNodeWithContentDescription("同步异常，查看同步详情").performClick()
         compose.onNodeWithText("重试同步").assertIsDisplayed()
         compose.onNodeWithText(issue).performScrollTo().assertIsDisplayed()

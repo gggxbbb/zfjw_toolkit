@@ -71,7 +71,16 @@ internal fun PlanGoalSummary(data: ToolkitData, stats: GradeStats, degreeOnly: B
         } else {
             val completed = stats.all.totalCredits
             val total = plan.graduationCredits
-            DetailValue("已修 / 毕业要求", "${display(completed, 1)} / ${display(total, 1)} 学分")
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("已修 / 毕业要求", Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                Text("${display(completed, 1)} / ${display(total, 1)} 学分",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            }
             AnimatedProgress(
                 if (total > 0) (completed / total).toFloat() else 0f,
                 "毕业学分进度",

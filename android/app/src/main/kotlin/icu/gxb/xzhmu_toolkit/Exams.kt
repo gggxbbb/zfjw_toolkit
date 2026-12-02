@@ -35,6 +35,20 @@ internal data class Exam(
 
 internal data class ExamCapture(val term: String, val label: String, val exams: List<Exam>)
 
+internal data class ExamAgenda(val schedule: ExamSchedule?, val nextExam: Exam?)
+
+internal fun ToolkitData.examAgenda(now: LocalDateTime): ExamAgenda {
+    val upcoming = exams.asSequence().flatMap { schedule ->
+        schedule.exams.asSequence()
+            .filter { it.start != null && it.end != null && it.end > it.start && it.end > now }
+            .map { schedule to it }
+    }.minByOrNull { checkNotNull(it.second.start) }
+    if (upcoming != null) return ExamAgenda(upcoming.first, upcoming.second)
+
+    val currentTerm = terms.homeTermAt(now.toLocalDate())?.id
+    return ExamAgenda(exams.firstOrNull { it.id == currentTerm } ?: exams.firstOrNull(), null)
+}
+
 internal fun parseExams(payload: JSONObject): ExamCapture {
     val term = payload.getString("term")
     val label = payload.getString("label")

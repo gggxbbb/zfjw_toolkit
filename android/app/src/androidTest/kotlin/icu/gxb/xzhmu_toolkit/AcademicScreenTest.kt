@@ -59,15 +59,21 @@ class AcademicScreenTest {
                 val allChart = "按学期排列的 GPA 趋势图，目标 3.00"
                 val degreeChart = "按学期排列的 GPA 趋势图，目标 3.50"
                 scrollToControl(allChart).assertIsDisplayed()
-                compose.onNodeWithText("23秋 · 2.50 GPA").assertDoesNotExist()
+                scrollToControl(allChart).performSemanticsAction(SemanticsActions.OnClick)
+                compose.onNodeWithText("2023-2024 第1学期，GPA 2.50").assertIsDisplayed()
+                compose.onNodeWithText("2026-2027 第2学期，GPA 4.60").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithContentDescription("关闭各学期 GPA").performClick()
                 captureReviewScreen("v3-grades-trend")
-                repeat(3) {
-                    scrollToControl(degreeChip).performClick().assertIsSelected()
-                    scrollToControl(degreeChart).assertIsDisplayed()
-                    if (it == 0) captureReviewScreen("v3-grades-degree-trend")
-                    scrollToControl(degreeChip).performClick().assertIsNotSelected()
-                    scrollToControl(allChart).assertIsDisplayed()
-                }
+                scrollToControl(degreeChip).performClick().assertIsSelected().performClick().assertIsSelected()
+                scrollToControl(degreeChart).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+                compose.onNodeWithText("2026-2027 第2学期，GPA 4.60").assertIsDisplayed()
+                compose.onNodeWithText("2023-2024 第1学期，GPA 2.50").assertDoesNotExist()
+                compose.onNodeWithContentDescription("关闭各学期 GPA").performClick()
+                captureReviewScreen("v3-grades-degree-trend")
+                scroll("成绩内容", "全部课程")
+                compose.onNodeWithText("全部课程").performClick().assertIsSelected()
+                scrollToControl(degreeChip).assertIsNotSelected()
+                scrollToControl(allChart).assertIsDisplayed()
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }
@@ -128,6 +134,8 @@ class AcademicScreenTest {
                 captureReviewScreen("v3-grades-correction")
                 compose.onNodeWithContentDescription("修正成绩或学分").performClick()
                 compose.onNodeWithText("学分").performScrollTo().performTextReplacement("2")
+                compose.activityRule.scenario.recreate()
+                compose.onNodeWithText("学分").performScrollTo().assert(hasText("2"))
                 compose.onNodeWithText("保存").performClick()
                 compose.waitUntil(5000) { runBlocking { store.load().grades.single { it.key == "MED02" }.credit } == 2.0 }
                 scrollToControl("查看临床技能成绩详情").performClick()
@@ -181,6 +189,44 @@ class AcademicScreenTest {
                 bringAboveDock(list, initialNode)
                 initialNode.assertIsDisplayed().assert(label).performClick()
                 compose.onNode(label and !gradeRow).assertIsDisplayed()
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun restoresGradeAndPlanManagementDraftsAfterRecreation() {
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val store = ToolkitStore(database)
+            val before = runBlocking { store.exportBackup() }
+            try {
+                runBlocking {
+                    val course = PlannedCourse("REC01", "医学统计实习", 2.0, "2026", "1", "否")
+                    store.setSetting(teachingPlanKey, TeachingPlan("医学培养方案", 10.0, listOf(course)).toJson())
+                }
+                reload()
+                compose.onNodeWithContentDescription("成绩").performClick()
+                scroll("成绩内容", "管理全部数据")
+                compose.onNodeWithText("管理全部数据").performClick()
+                compose.onNodeWithContentDescription("新增成绩").performClick()
+                compose.onNodeWithText("课程名称").performTextInput("临床病例讨论")
+                compose.activityRule.scenario.recreate()
+                compose.onNodeWithText("课程名称").performScrollTo().assert(hasText("临床病例讨论"))
+                compose.onNodeWithText("取消").performClick()
+                compose.onNodeWithContentDescription("返回").performClick()
+                scrollToControl("教学计划管理").performClick()
+                compose.onNodeWithText("医学统计实习").performClick()
+                compose.onNodeWithText("学分").performTextReplacement("3.5")
+                compose.activityRule.scenario.recreate()
+                compose.onNodeWithText("学分").performScrollTo().assert(hasText("3.5"))
+                compose.onNodeWithText("保存").performClick()
+                compose.waitUntil(5000) {
+                    runBlocking { store.load().plan?.courses?.single { it.key == "REC01" }?.credits } == 3.5
+                }
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }

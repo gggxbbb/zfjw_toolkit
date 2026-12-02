@@ -18,15 +18,17 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
@@ -64,6 +66,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -141,10 +144,15 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
 
     private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
         val settings = data?.syncPreferences ?: return StartupSyncDecision.NothingDue
+        val pendingRecovery = backgroundSync.status == SyncIndicatorStatus.PartialOrFailed ||
+            backgroundSync.status == SyncIndicatorStatus.NeedsAuth
         return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, SystemClock.elapsedRealtime()).also {
             backgroundSync = when (it) {
-                StartupSyncDecision.NoCookie -> backgroundSync.copy(status = SyncIndicatorStatus.Idle, session = SessionHealth.NotSignedIn)
-                StartupSyncDecision.Offline -> backgroundSync.copy(status = SyncIndicatorStatus.Offline)
+                StartupSyncDecision.NoCookie -> backgroundSync.copy(
+                    status = if (pendingRecovery) backgroundSync.status else SyncIndicatorStatus.Idle,
+                    session = if (backgroundSync.session == SessionHealth.Expired) SessionHealth.Expired else SessionHealth.NotSignedIn,
+                )
+                StartupSyncDecision.Offline -> if (pendingRecovery) backgroundSync else backgroundSync.copy(status = SyncIndicatorStatus.Offline)
                 else -> backgroundSync
             }
         }
@@ -152,8 +160,9 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
 
     suspend fun checkBackgroundOnForeground() {
         if (!canStartBackgroundSync()) return
+        val stateBeforeCheck = backgroundSync
         val environment = withContext(Dispatchers.IO) { SyncEnvironment.read(getApplication()) }
-        if (!canStartBackgroundSync()) return
+        if (!canStartBackgroundSync() || backgroundSync !== stateBeforeCheck) return
         val purpose = when (planStartupSync(environment)) {
             StartupSyncDecision.DataSync -> CapturePurpose.DataSync
             StartupSyncDecision.SessionKeepAlive -> CapturePurpose.SessionKeepAlive
@@ -161,8 +170,9 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
         }
         val capturing = purpose == CapturePurpose.DataSync
         val previousModules = backgroundSync.modules
+        val unresolved = if (!capturing && backgroundSync.status == SyncIndicatorStatus.PartialOrFailed) backgroundSync.issues else emptyList()
         backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
-            issues = emptyList(), modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
+            issues = unresolved, modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
         val runner = HeadlessCapture(getApplication(), purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues ->
             startOnlineSave(batch, issues)
         }
@@ -175,10 +185,11 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                     })
                 }
                 val now = Instant.now().epochSecond
+                val issues = (unresolved + outcome.issues).distinct()
                 val status = when {
                     outcome.needsAuth -> SyncIndicatorStatus.NeedsAuth
                     outcome.batch != null -> backgroundSync.status
-                    outcome.issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
+                    issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
                     capturing -> SyncIndicatorStatus.UpToDate
                     else -> SyncIndicatorStatus.Idle
                 }
@@ -192,7 +203,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                     sessionCheckedAt = if (outcome.sessionVerified || outcome.needsAuth) now else backgroundSync.sessionCheckedAt,
                     lastSuccessAt = if (status == SyncIndicatorStatus.UpToDate) now else backgroundSync.lastSuccessAt,
                     modules = if (capturing) backgroundSync.modules else previousModules,
-                    issues = outcome.issues,
+                    issues = issues,
                 )
                 if (status == SyncIndicatorStatus.UpToDate) {
                     delay(2_000)
@@ -202,7 +213,7 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
                 throw cancelled
             } catch (error: Exception) {
                 Log.w("Toolkit", "静默同步失败", error)
-                backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = listOf("静默同步失败，请重试"))
+                backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = (unresolved + "静默同步失败，请重试").distinct())
             } finally {
                 if (headless === runner) headless = null
             }
@@ -386,6 +397,7 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     CaptureTimetable("采集课表"),
     CaptureExams("同步考表"),
     Sync("同步教务数据"),
+    SyncProgress("同步进度"),
     SyncLogin("登录数字徐医"),
     DormElectricity("宿舍电量"),
 }
@@ -395,9 +407,14 @@ internal val LocalBusy = staticCompositionLocalOf { false }
 internal val LocalDockSpacing = staticCompositionLocalOf { 0.dp }
 internal val LocalRootActions = staticCompositionLocalOf<@Composable RowScope.() -> Unit> { {} }
 
+internal fun NavHostController.openToolkitDetail(model: ToolkitModel, destination: Destination) {
+    if (destination in listOf(Destination.CaptureGrades, Destination.CapturePlan, Destination.CaptureTimetable,
+            Destination.CaptureExams, Destination.Sync, Destination.SyncLogin)) model.cancelBackgroundSync()
+    navigate(destination.name) { launchSingleTop = true }
+}
+
 @Composable
-private fun ToolkitApp(model: ToolkitModel) {
-    val nav = rememberNavController()
+internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNavController()) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: Destination.Home.name
     val data = model.data
@@ -415,10 +432,8 @@ private fun ToolkitApp(model: ToolkitModel) {
         }
     }
     val open: (Destination) -> Unit = { destination ->
-        if (destination in listOf(Destination.CaptureGrades, Destination.CapturePlan, Destination.CaptureTimetable,
-                Destination.CaptureExams, Destination.Sync, Destination.SyncLogin)) model.cancelBackgroundSync()
         if (destination.name in tabRoutes) openTab(destination)
-        else nav.navigate(destination.name) { launchSingleTop = true }
+        else nav.openToolkitDetail(model, destination)
     }
     val back: () -> Unit = { nav.popBackStack() }
     val showHiddenGrades: () -> Unit = {
@@ -431,7 +446,9 @@ private fun ToolkitApp(model: ToolkitModel) {
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalBusy provides model.busy) {
         Surface(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val wide = maxWidth >= 840.dp
+                val compactHeight = maxHeight < 480.dp
+                val useRail = maxWidth >= 840.dp || (maxWidth >= 600.dp && compactHeight)
+                val toolsInRail = useRail && !compactHeight
                 val root = data != null && route in tabRoutes
                 val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val gestureArea = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -442,26 +459,29 @@ private fun ToolkitApp(model: ToolkitModel) {
                 }
                 val renderRoot: @Composable (@Composable () -> Unit) -> Unit = { content ->
                     val actions: @Composable RowScope.() -> Unit = {
-                        if (!wide) {
+                        if (!toolsInRail) {
                             SyncStatusButton(model, showSync)
                             settings()
                         }
                     }
-                    CompositionLocalProvider(LocalDockSpacing provides if (keyboardVisible || wide) 0.dp else 76.dp + gestureArea,
+                    CompositionLocalProvider(LocalDockSpacing provides if (keyboardVisible || useRail) 0.dp else 76.dp + gestureArea,
                         LocalRootActions provides actions, content = content)
                 }
                 Row(Modifier.fillMaxSize()) {
-                    if (root && wide) NavigationRail {
-                        for (destination in tabs) {
-                            val selected = route == destination.name
-                            NavigationRailItem(selected, { openTab(destination) },
-                                icon = { Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), null) },
-                                modifier = Modifier.semantics { contentDescription = destination.title },
-                                enabled = !model.busy, label = { Text(destination.title) })
+                    if (root && useRail) NavigationRail {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            for (destination in tabs) {
+                                val selected = route == destination.name
+                                NavigationRailItem(selected, { openTab(destination) },
+                                    icon = { Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), null) },
+                                    modifier = Modifier.semantics { contentDescription = destination.title },
+                                    enabled = !model.busy, label = { Text(destination.title) })
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
-                        SyncStatusButton(model, showSync)
-                        settings()
+                        if (toolsInRail) {
+                            SyncStatusButton(model, showSync)
+                            settings()
+                        }
                     }
                     Box(Modifier.weight(1f).fillMaxSize()) {
                     NavHost(
@@ -503,6 +523,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                         composable(Destination.CaptureTimetable.name) { CaptureScreen(CaptureKind.Timetable, model, back) }
                         composable(Destination.CaptureExams.name) { CaptureScreen(CaptureKind.Exams, model, back) }
                         composable(Destination.Sync.name) { CaptureScreen(null, model, back) }
+                        composable(Destination.SyncProgress.name) { SyncStatusView(model, fullScreen = true, dismiss = back, open = open) }
                         composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
                         composable(Destination.DormElectricity.name) {
                             DormElectricitySettingsScreen(model.dormRefreshing, model::refreshDormElectricityNow, back)
@@ -511,7 +532,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                     }
                 }
                 AnimatedVisibility(
-                    visible = root && !wide && !keyboardVisible,
+                    visible = root && !useRail && !keyboardVisible,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
                     enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
                     exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 },
@@ -523,7 +544,7 @@ private fun ToolkitApp(model: ToolkitModel) {
                     }
                 }
                 BackHandler(enabled = model.busy) {}
-                if (syncSheet) SyncStatusSheet(model, { syncSheet = false }) { destination ->
+                if (syncSheet) SyncStatusView(model, fullScreen = false, dismiss = { syncSheet = false }) { destination ->
                     syncSheet = false
                     open(destination)
                 }
