@@ -73,6 +73,7 @@ import kotlinx.coroutines.delay
 
 internal const val portalUrl = "https://ehall.xzhmu.edu.cn/"
 private const val portalHost = "ehall.xzhmu.edu.cn"
+private val portalHomePaths = setOf("/", "/index.html", "/2026/index.html")
 internal const val authHost = "authserver.xzhmu.edu.cn"
 internal const val academicHost = "jwpt.xzhmu.edu.cn"
 private const val channelName = "toolkitCapture"
@@ -465,7 +466,7 @@ internal class CampusCapture(
                     status = "登录数字徐医"
                     inProgress = false
                 }
-                host == portalHost && (path == "/" || path == "/index.html") -> {
+                host == portalHost && path in portalHomePaths -> {
                     if (!headless) CookieManager.getInstance().flush()
                     if (!desktopPortal) {
                         desktopPortal = true
