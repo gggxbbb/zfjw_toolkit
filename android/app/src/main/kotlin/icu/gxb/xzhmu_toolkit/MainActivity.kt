@@ -1,6 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import android.app.Application
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -389,6 +390,7 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     Grades("成绩", Icons.Outlined.School, Icons.Rounded.School),
     Settings("设置"),
     Exams("考表"),
+    CourseProgress("课程进度"),
     ManageGrades("成绩管理"),
     ManagePlan("教学计划管理"),
     Backup("数据与备份"),
@@ -507,7 +509,24 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                             } else renderRoot { HomeScreen(data, model, open) }
                         }
                         composable(Destination.Grades.name) { data?.let { renderRoot { AcademicScreen(it, model, open, showHiddenGrades) } } }
-                        composable(Destination.Timetable.name) { data?.let { renderRoot { TimetableScreen(it, model, open) } } }
+                        composable(Destination.Timetable.name) {
+                            data?.let {
+                                renderRoot {
+                                    TimetableScreen(it, model, open) { termId ->
+                                        nav.navigate("${Destination.CourseProgress.name}/${Uri.encode(termId)}") {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        composable(
+                            "${Destination.CourseProgress.name}/{termId}",
+                            arguments = listOf(navArgument("termId") { type = NavType.StringType }),
+                        ) { item ->
+                            val termId = checkNotNull(item.arguments?.getString("termId"))
+                            CourseProgressScreen(data, termId, model, back)
+                        }
                         composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
                         composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open, back) } }
                         composable("${Destination.ManageGrades.name}?hidden={hidden}", arguments = listOf(navArgument("hidden") {

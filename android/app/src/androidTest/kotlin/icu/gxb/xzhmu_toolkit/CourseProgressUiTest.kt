@@ -53,6 +53,8 @@ class CourseProgressUiTest {
                 val entry = compose.onNodeWithContentDescription("课程进度")
                 compose.waitUntil(5_000) { runCatching { entry.fetchSemanticsNode() }.isSuccess }
                 entry.performClick()
+                compose.onNodeWithText("课程进度").assertIsDisplayed()
+                timetable.assertDoesNotExist()
                 compose.onNodeWithText("课程总数").assertIsDisplayed()
                 compose.onNodeWithText("9 门").assertIsDisplayed()
                 compose.onNodeWithText("有见习的课程").assertIsDisplayed()
@@ -61,7 +63,7 @@ class CourseProgressUiTest {
                 val list = compose.onNodeWithTag("课程进度列表")
                 list.performScrollToKey("其他课程 8")
                 compose.onNodeWithText("其他课程 8").assertIsDisplayed()
-                compose.onNodeWithContentDescription("关闭课程进度").performClick()
+                compose.onNodeWithContentDescription("返回").performClick()
                 compose.onNodeWithContentDescription("${lecture.name}，${lecture.whenText}").performClick()
                 compose.onNodeWithText("还剩 2 次课", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("结课日期").assertIsDisplayed()

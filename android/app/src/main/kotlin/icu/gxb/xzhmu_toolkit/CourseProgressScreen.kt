@@ -1,0 +1,127 @@
+package icu.gxb.xzhmu_toolkit
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+private val courseDateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日")
+
+@Composable
+internal fun rememberTimetableTime() = produceState(LocalDateTime.now(campusZone)) {
+    while (true) {
+        delay(15_000)
+        value = LocalDateTime.now(campusZone)
+    }
+}
+
+@Composable
+internal fun CourseProgressScreen(data: ToolkitData?, termId: String, model: ToolkitModel, back: () -> Unit) {
+    val term = data?.terms?.firstOrNull { it.id == termId }
+    var retry by remember { mutableIntStateOf(0) }
+    val now by rememberTimetableTime()
+    val progress by produceState<Result<List<CourseSchedule>>?>(null, term, retry) {
+        value = null
+        if (term == null) return@produceState
+        value = try {
+            val version = model.store.latestTimetable(term.id)
+            Result.success(courseSchedules(term, version?.sessions.orEmpty()))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+    ToolkitScreen(Destination.CourseProgress.title, back = back) { padding ->
+        val courses = progress?.getOrNull()
+        when {
+            data == null -> LoadState(padding, model.loadError, model::refresh)
+            term == null -> Content(padding) {
+                item { Text("未找到该学期的课表") }
+            }
+            courses == null -> LoadState(padding, progress?.exceptionOrNull()?.let { it.message ?: "读取课程进度失败" }) { retry++ }
+            else -> CourseProgressList(padding, term, courses, now)
+        }
+    }
+}
+
+@Composable
+private fun CourseProgressList(
+    padding: PaddingValues, term: TimetableTerm, courses: List<CourseSchedule>, now: LocalDateTime,
+) {
+    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(280.dp),
+            modifier = Modifier.widthIn(max = 1120.dp).fillMaxWidth().testTag("课程进度列表"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(term.label, style = MaterialTheme.typography.titleMedium)
+                    SheetCard {
+                        SheetInfoRow("课程总数", "${courses.size} 门")
+                        SheetInfoRow("有见习的课程", "${courses.count { it.observership != null }} 门", divider = true)
+                    }
+                }
+            }
+            items(courses, key = CourseSchedule::name) { course ->
+                CourseProgressCard(course, now, showName = true)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CourseProgressCard(course: CourseSchedule, now: LocalDateTime, showName: Boolean = false) {
+    val remaining = course.remainingSessions(now)
+    val days = course.daysUntilEnd(now)
+    val endStatus = when (days) {
+        null -> "已结课"
+        0L -> "今天结课"
+        else -> "还有 $days 天结课"
+    }
+    SheetCard {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showName) Text(course.name, style = MaterialTheme.typography.titleMedium)
+            Text(
+                "还剩 $remaining 次课 · $endStatus",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        SheetInfoRow("开课日期", course.firstClass.format(courseDateFormat), divider = true)
+        SheetInfoRow("结课日期", course.lastClassEnd.toLocalDate().format(courseDateFormat), divider = true)
+        course.observership?.let { dates ->
+            val first = dates.start.format(courseDateFormat)
+            val last = dates.endInclusive.format(courseDateFormat)
+            SheetInfoRow("见习日期", if (first == last) first else "$first 至 $last", divider = true)
+        }
+    }
+}

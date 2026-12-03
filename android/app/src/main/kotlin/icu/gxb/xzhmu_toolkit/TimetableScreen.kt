@@ -94,7 +94,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import java.time.DayOfWeek
 import java.time.Instant
@@ -108,6 +107,7 @@ internal fun TimetableScreen(
     data: ToolkitData,
     model: ToolkitModel,
     open: (Destination) -> Unit,
+    openCourseProgress: (String) -> Unit,
 ) {
     val term = data.terms.firstOrNull { it.id == model.selectedTerm } ?: data.terms.firstOrNull()
     var chooseTerm by rememberSaveable { mutableStateOf(false) }
@@ -115,7 +115,6 @@ internal fun TimetableScreen(
     var editTerm by rememberSaveable { mutableStateOf(false) }
     var pendingTermId by rememberSaveable { mutableStateOf<String?>(null) }
     var history by rememberSaveable { mutableStateOf(false) }
-    var showProgress by rememberSaveable { mutableStateOf(false) }
     var viewed by rememberSaveable { mutableStateOf<String?>(null) }
     var compared by rememberSaveable { mutableStateOf<String?>(null) }
     var chooseComparison by rememberSaveable { mutableStateOf(false) }
@@ -124,12 +123,7 @@ internal fun TimetableScreen(
     var exam by remember { mutableStateOf<Exam?>(null) }
     var conflict by remember { mutableStateOf(emptyList<WeekBlock>()) }
     var retry by remember { mutableIntStateOf(0) }
-    val now by produceState(LocalDateTime.now(campusZone)) {
-        while (true) {
-            delay(15_000)
-            value = LocalDateTime.now(campusZone)
-        }
-    }
+    val now by rememberTimetableTime()
     val today = now.toLocalDate()
     val actualWeek = term?.weekAt(today)
     val week = term?.let { (model.selectedWeek ?: it.weekAt(today)).coerceIn(1, it.weeks) } ?: 1
@@ -186,7 +180,7 @@ internal fun TimetableScreen(
         actions = {
             if (!history && term != null) {
                 if (current != null) {
-                    IconButton(onClick = { showProgress = true }) {
+                    IconButton(onClick = { openCourseProgress(term.id) }, enabled = !model.busy) {
                         Icon(Icons.Rounded.Timeline, contentDescription = "课程进度")
                     }
                 }
@@ -289,9 +283,6 @@ internal fun TimetableScreen(
             }
             }
         }
-    }
-    if (showProgress && term != null && current != null) {
-        CourseProgressSheet(term, courses, now) { showProgress = false }
     }
     data.pendingTimetables.firstOrNull { it.term == pendingTermId }?.let { pending ->
         val lastWeek = pending.sessions.lastWeek()
