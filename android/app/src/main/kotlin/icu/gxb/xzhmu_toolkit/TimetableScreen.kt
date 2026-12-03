@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.FilterChip
@@ -114,6 +115,7 @@ internal fun TimetableScreen(
     var editTerm by rememberSaveable { mutableStateOf(false) }
     var pendingTermId by rememberSaveable { mutableStateOf<String?>(null) }
     var history by rememberSaveable { mutableStateOf(false) }
+    var showProgress by rememberSaveable { mutableStateOf(false) }
     var viewed by rememberSaveable { mutableStateOf<String?>(null) }
     var compared by rememberSaveable { mutableStateOf<String?>(null) }
     var chooseComparison by rememberSaveable { mutableStateOf(false) }
@@ -131,20 +133,26 @@ internal fun TimetableScreen(
     val today = now.toLocalDate()
     val actualWeek = term?.weekAt(today)
     val week = term?.let { (model.selectedWeek ?: it.weekAt(today)).coerceIn(1, it.weeks) } ?: 1
-    val versions by produceState<Result<List<TimetableVersion>>?>(null, term, history, retry) {
-        value = null
-        if (term == null) return@produceState
-        value = try {
-            Result.success(if (history) model.store.timetableHistory(term.id) else listOfNotNull(model.store.latestTimetable(term.id)))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Result.failure(error)
+    val versions by key(term?.id) {
+        produceState<Result<List<TimetableVersion>>?>(null, term, history, retry) {
+            value = null
+            if (term == null) return@produceState
+            value = try {
+                Result.success(if (history) model.store.timetableHistory(term.id) else listOfNotNull(model.store.latestTimetable(term.id)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
         }
     }
     val list = versions?.getOrNull().orEmpty()
     val current = list.firstOrNull()
     val allSessions = current?.sessions.orEmpty()
+    val courses = remember(term, current) {
+        if (term != null) courseSchedules(term, allSessions) else emptyList()
+    }
+    val coursesByName = remember(courses) { courses.associateBy(CourseSchedule::name) }
     val exams = data.exams.firstOrNull { it.id == term?.id }?.exams.orEmpty()
     val colorOrder = remember(current) { courseColorOrder(allSessions) }
     val selected = list.firstOrNull { it.id == viewed }
@@ -177,6 +185,11 @@ internal fun TimetableScreen(
         back = if (history) closeHistory else null,
         actions = {
             if (!history && term != null) {
+                if (current != null) {
+                    IconButton(onClick = { showProgress = true }) {
+                        Icon(Icons.Rounded.Timeline, contentDescription = "课程进度")
+                    }
+                }
                 val colors = MaterialTheme.colorScheme
                 Surface(
                     onClick = { model.setting(showTimetableWeekendsFlag, !data.showTimetableWeekends) },
@@ -276,6 +289,9 @@ internal fun TimetableScreen(
             }
             }
         }
+    }
+    if (showProgress && term != null && current != null) {
+        CourseProgressSheet(term, courses, now) { showProgress = false }
     }
     data.pendingTimetables.firstOrNull { it.term == pendingTermId }?.let { pending ->
         val lastWeek = pending.sessions.lastWeek()
@@ -414,8 +430,19 @@ internal fun TimetableScreen(
             }
         }
     }
-    session?.let { SessionDetails(it, colorIndex = colorOrder[it.name] ?: 0) { session = null } }
-    otherWeek?.let { SessionDetails(it.session, it.weeks, colorOrder[it.session.name] ?: 0) { otherWeek = null } }
+    session?.let {
+        SessionDetails(
+            it,
+            colorIndex = colorOrder[it.name] ?: 0,
+            courseProgress = { if (!history) coursesByName[it.name]?.let { course -> CourseProgressCard(course, now) } },
+        ) { session = null }
+    }
+    otherWeek?.let {
+        SessionDetails(
+            it.session, it.weeks, colorOrder[it.session.name] ?: 0,
+            courseProgress = { coursesByName[it.session.name]?.let { course -> CourseProgressCard(course, now) } },
+        ) { otherWeek = null }
+    }
     exam?.let { ExamDetails(it, { exam = null }) { exam = null; open(Destination.Exams) } }
 }
 
@@ -829,7 +856,7 @@ private fun SessionChoice(session: ClassSession, colorIndex: Int = 0, open: () -
 
 @Composable
 internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(), colorIndex: Int = 0,
-    changeDetails: @Composable () -> Unit = {}, close: () -> Unit) {
+    changeDetails: @Composable () -> Unit = {}, courseProgress: @Composable () -> Unit = {}, close: () -> Unit) {
     val palette = TimetablePalette.colors(colorIndex)
     ToolkitBottomSheet(session.name, close) {
         changeDetails()
@@ -844,6 +871,7 @@ internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(
                 Text("教务系统标记为调课", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             }
         }
+        courseProgress()
         val rows = buildList {
             if (weeks.isNotEmpty()) add(Triple("实际开课周次", formatWeeks(weeks), Icons.Rounded.CalendarViewWeek))
             if (session.location.isNotBlank()) add(Triple("上课地点", session.location, Icons.Rounded.LocationOn))
