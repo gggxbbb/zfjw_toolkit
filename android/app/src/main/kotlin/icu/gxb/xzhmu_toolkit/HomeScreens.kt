@@ -174,8 +174,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
         classes.associateWith { item -> data.unreadChanges.filter { it.term == item.termId && it.afterSession == item.session } }
     }
     val examChanges = data.unreadChanges.filter { nextExam != null && it.term == examSchedule?.id && it.afterExam == nextExam }
-    val attached = classChanges.values.flatten().toSet() + examChanges
-    val updates = data.unreadChanges.filterNot { it in attached }.sortedBy { it.kind != CaptureKind.Grades }
+    val updates = data.unreadChanges.sortedBy { it.kind != CaptureKind.Grades }
     var selection by remember { mutableStateOf<HomeDetail?>(null) }
     var configure by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -230,8 +229,16 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
                                     selection = HomeDetail.Examination(nextExam, examChanges)
                                 }
                             }
-                            HomeCard.Updates -> HomeUpdates(updates, focused, { selection = HomeDetail.Update(it) },
-                                { selection = HomeDetail.Updates(updates) })
+                            HomeCard.Updates -> HomeUpdates(
+                                updates,
+                                focused,
+                                select = { selection = HomeDetail.Update(it) },
+                                openAll = { selection = HomeDetail.Updates(updates) },
+                                acknowledge = {
+                                    val shownIds = updates.map(AcademicChange::id)
+                                    model.update({ markChangesRead(shownIds) })
+                                },
+                            )
                             HomeCard.AppUpdate -> visibleUpdate?.let { update ->
                                 HomeAppUpdateCard(
                                     update = update,
@@ -249,7 +256,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
         }
     }
     selection?.let { detail ->
-        HomeDetailSheet(detail, courseColors, model, { selection = null }, { selection = HomeDetail.Update(it) },
+        HomeDetailSheet(detail, courseColors, { selection = null }, { selection = HomeDetail.Update(it) },
             { selection = null; open(Destination.Exams) })
     }
     data.pendingTimetables.firstOrNull { it.term == configure }?.let { pending ->

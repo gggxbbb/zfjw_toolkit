@@ -19,13 +19,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.first
 
 internal sealed interface HomeDetail {
     data class Course(val item: CampusClass, val changes: List<AcademicChange>) : HomeDetail
@@ -96,6 +93,7 @@ internal fun HomeUpdates(
     focused: Boolean = false,
     select: (AcademicChange) -> Unit,
     openAll: () -> Unit,
+    acknowledge: () -> Unit,
 ) {
     val tone = if (focused) HomeCardTone.Focus else HomeCardTone.Standard
     HomeCardSurface(tone) {
@@ -108,20 +106,19 @@ internal fun HomeUpdates(
         val previews = changes.take(3)
         val withGpa = previews.lastGradeInBatch()
         previews.forEach { ChangeRow(it, it.id in withGpa, onTintedSurface = tone.isTinted) { select(it) } }
-        if (changes.size > 3) TextButton(
-            onClick = openAll,
-            colors = if (tone.isTinted) ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)
-            else ButtonDefaults.textButtonColors(),
-        ) { Text("查看全部 ${changes.size} 项更新") }
+        val actionColors = if (tone.isTinted) ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)
+        else ButtonDefaults.textButtonColors()
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            if (changes.size > 3) TextButton(onClick = openAll, colors = actionColors) {
+                Text("查看全部 ${changes.size} 项更新")
+            }
+            TextButton(onClick = acknowledge, enabled = !LocalBusy.current, colors = actionColors) { Text("我知道了") }
+        }
     }
 }
 
 @Composable
-private fun ChangeDetails(change: AcademicChange, model: ToolkitModel, showHeader: Boolean = true) {
-    LaunchedEffect(change.id) {
-        snapshotFlow { model.busy }.first { !it }
-        model.update({ markChangesRead(listOf(change.id)) })
-    }
+private fun ChangeDetails(change: AcademicChange, showHeader: Boolean = true) {
     if (showHeader) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
             StatusPill(change.action, change.tone)
@@ -132,12 +129,12 @@ private fun ChangeDetails(change: AcademicChange, model: ToolkitModel, showHeade
 }
 
 @Composable
-internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, model: ToolkitModel, close: () -> Unit,
+internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, close: () -> Unit,
     select: (AcademicChange) -> Unit, examSchedule: () -> Unit) {
     val attachments: @Composable (List<AcademicChange>) -> Unit = { changes ->
         changes.firstOrNull()?.let { first ->
             SheetNoticeBox(first.tone) {
-                ChangeDetails(first, model)
+                ChangeDetails(first)
             }
         }
         changes.drop(1).forEach { ChangeRow(it, inCardContainer = true) { select(it) } }
@@ -154,7 +151,7 @@ internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, model
         ) {
             SheetCard {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChangeDetails(detail.change, model, showHeader = false)
+                    ChangeDetails(detail.change, showHeader = false)
                 }
             }
         }

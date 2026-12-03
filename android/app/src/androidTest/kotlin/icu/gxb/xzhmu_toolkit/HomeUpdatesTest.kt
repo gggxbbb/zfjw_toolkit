@@ -8,7 +8,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -147,7 +149,7 @@ class HomeUpdatesTest {
     }
 
     @Test
-    fun openingAnExamAndAGradeReadsOnlyTheirOwnChanges() {
+    fun keepsUpdatesUntilAcknowledgedAndPreservesNewlySyncedChanges() {
         val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
         val store = ToolkitStore(database)
         try {
@@ -159,34 +161,49 @@ class HomeUpdatesTest {
                 val initialGrade = CourseRecord(kch = "A2", kcmc = "临床药理学", cj = "80", xf = "2", sfxwkc = "1")
                 val otherGrade = initialGrade.copy(kch = "A3", kcmc = "医学影像学", cj = "75")
                 val now = Instant.now().epochSecond
+                val changed = CaptureBatch(grades = listOf(initialGrade.copy(cj = "90"), otherGrade.copy(cj = "85")),
+                    exams = exams.copy(exams = listOf(exam.copy(venue = "三教"))))
                 runBlocking {
                     store.applyOnlineCapture(CaptureBatch(grades = listOf(initialGrade, otherGrade), exams = exams), now)
-                    store.applyOnlineCapture(CaptureBatch(grades = listOf(initialGrade.copy(cj = "90"), otherGrade.copy(cj = "85")),
-                        exams = exams.copy(exams = listOf(exam.copy(venue = "三教")))), now + 1)
+                    database.dao().clearChanges()
+                    store.applyOnlineCapture(changed, now + 1)
                 }
                 compose.runOnUiThread { ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh() }
                 val examDetails = "查看${exam.name}考试详情"
                 compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(examDetails)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription(examDetails).assertIsDisplayed()
-                compose.onNodeWithText("考场 一教 → 三教").assertIsDisplayed()
+                compose.onNode(hasText("考场 一教 → 三教") and hasAnyAncestor(hasTestTag("首页卡片-Exam"))).assertIsDisplayed()
                 compose.onNodeWithContentDescription(examDetails).performClick()
                 compose.onNodeWithContentDescription("关闭${exam.name}").assertIsDisplayed()
-                fun remaining() = runBlocking { store.load().unreadChanges.map { it.title } }
-                compose.waitUntil(5_000) { exam.name !in remaining() }
-                assertEquals(setOf(initialGrade.name, otherGrade.name), remaining().toSet())
+                fun remaining() = runBlocking { store.load().unreadChanges }
+                val originalIds = remaining().map(AcademicChange::id).toSet()
+                assertEquals(setOf(exam.name, initialGrade.name, otherGrade.name), remaining().map(AcademicChange::title).toSet())
                 compose.onNodeWithContentDescription("关闭${exam.name}").performClick()
                 compose.onNodeWithTag("首页内容").performScrollToNode(hasText(initialGrade.name))
                 compose.onAllNodes(hasText("本次同步总 GPA", substring = true), useUnmergedTree = true).assertCountEquals(1)
                 compose.onAllNodes(hasText("本次同步学位 GPA", substring = true), useUnmergedTree = true).assertCountEquals(1)
                 compose.onNodeWithText("成绩 80 → 90").assertIsDisplayed().performClick()
                 compose.onNodeWithContentDescription("关闭${initialGrade.name}").assertIsDisplayed()
-                compose.waitUntil(5_000) { remaining() == listOf(otherGrade.name) }
                 compose.onNodeWithContentDescription("关闭${initialGrade.name}").performClick()
-                compose.onNodeWithTag("首页内容").performScrollToNode(hasText("成绩 75 → 85"))
-                compose.onNodeWithText("成绩 75 → 85").performClick()
+                runBlocking { store.applyOnlineCapture(changed, now + 2) }
+                assertEquals(originalIds, remaining().map(AcademicChange::id).toSet())
+                compose.runOnUiThread { ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh() }
+                val home = compose.onNodeWithTag("首页内容")
+                val acknowledge = compose.onNodeWithText("我知道了")
+                home.performScrollToNode(hasText("我知道了"))
+                acknowledge.assertIsDisplayed()
+                captureReviewScreen("home-updates-acknowledgment")
+                runBlocking {
+                    store.applyOnlineCapture(changed.copy(grades = listOf(initialGrade.copy(cj = "95"), otherGrade.copy(cj = "85"))), now + 3)
+                }
+                val newlySynced = remaining().single { it.id !in originalIds }
+                acknowledge.performClick()
+                compose.waitUntil(5_000) { remaining().map(AcademicChange::id) == listOf(newlySynced.id) }
+                home.performScrollToNode(hasText("我知道了"))
+                compose.onNodeWithText("成绩 90 → 95").assertIsDisplayed()
+                acknowledge.performClick()
                 compose.waitUntil(5_000) { remaining().isEmpty() }
-                compose.onNodeWithContentDescription("关闭${otherGrade.name}").performClick()
-                compose.onNodeWithText("教务更新").assertDoesNotExist()
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText("教务更新")).fetchSemanticsNodes().isEmpty() }
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
             }
