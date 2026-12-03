@@ -1,7 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -688,36 +687,10 @@ private fun NextExam(
 
 @Composable
 private fun ExamCountdownTile(inProgress: Boolean, days: Long, tone: Meaning, onTintedSurface: Boolean) {
-    val colors = tone.colors()
-    val content = LocalContentColor.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = if (onTintedSurface) content.copy(alpha = 0.13f) else colors.container,
-        contentColor = if (onTintedSurface) content else colors.onContainer,
-        border = if (onTintedSurface) BorderStroke(1.dp, content.copy(alpha = 0.18f)) else null,
-        modifier = Modifier.widthIn(min = 68.dp),
-    ) {
-        Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            when {
-                inProgress -> Text("进行中", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                days == 0L || days == 1L -> {
-                    Text(examCountdown(days), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("开考", style = MaterialTheme.typography.labelSmall)
-                }
-                else -> {
-                    Text(
-                        "$days",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text("天后", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
+    when {
+        inProgress -> CountdownTile("进行中", tone = tone, onTintedSurface = onTintedSurface)
+        days <= 1L -> CountdownTile(examCountdown(days), caption = "开考", tone = tone, onTintedSurface = onTintedSurface)
+        else -> CountdownTile(days.toString(), caption = "天后", largeNumber = true, tone = tone, onTintedSurface = onTintedSurface)
     }
 }
 

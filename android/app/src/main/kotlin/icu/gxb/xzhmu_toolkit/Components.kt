@@ -435,6 +435,40 @@ internal fun HomeMetaChip(
 }
 
 @Composable
+internal fun CountdownTile(
+    mainText: String,
+    caption: String? = null,
+    largeNumber: Boolean = false,
+    tone: Meaning = Meaning.Info,
+    onTintedSurface: Boolean = false,
+) {
+    val colors = tone.colors()
+    val content = LocalContentColor.current
+    val typography = MaterialTheme.typography
+    val style = when {
+        largeNumber -> typography.headlineMedium.copy(fontFeatureSettings = "tnum")
+        caption != null -> typography.titleMedium
+        else -> typography.titleSmall
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (onTintedSurface) content.copy(alpha = 0.13f) else colors.container,
+        contentColor = if (onTintedSurface) content else colors.onContainer,
+        border = if (onTintedSurface) BorderStroke(1.dp, content.copy(alpha = 0.18f)) else null,
+        modifier = Modifier.widthIn(min = 68.dp),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(mainText, style = style, fontWeight = FontWeight.Bold)
+            caption?.let { Text(it, style = typography.labelSmall) }
+        }
+    }
+}
+
+@Composable
 internal fun ToolkitCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,

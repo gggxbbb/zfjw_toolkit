@@ -1,7 +1,9 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +16,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +63,14 @@ class CourseProgressUiTest {
                 compose.onNodeWithText("9 门").assertIsDisplayed()
                 compose.onNodeWithText("有见习的课程").assertIsDisplayed()
                 compose.onNodeWithText("1 门").assertIsDisplayed()
+                val firstCourse = compose.onNodeWithTag("课程卡片 内科学")
+                val nextCourse = compose.onNodeWithTag("课程卡片 其他课程 1")
+                val firstBounds = firstCourse.getUnclippedBoundsInRoot()
+                val nextBounds = nextCourse.getUnclippedBoundsInRoot()
+                assertEquals(firstBounds.left, nextBounds.left)
+                assertEquals(firstBounds.right, nextBounds.right)
+                assertTrue(firstBounds.bottom < nextBounds.top)
+                assertTrue(compose.onAllNodesWithText("天后结课").fetchSemanticsNodes().isNotEmpty())
                 captureReviewScreen("course-progress")
                 val list = compose.onNodeWithTag("课程进度列表")
                 list.performScrollToKey("其他课程 8")
