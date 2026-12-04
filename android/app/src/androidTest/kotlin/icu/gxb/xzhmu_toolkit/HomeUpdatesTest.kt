@@ -231,7 +231,7 @@ class HomeUpdatesTest {
             compose.onNodeWithText("发现新版本").assertDoesNotExist()
 
             compose.onNodeWithContentDescription("设置").performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText("自动检查更新")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("设置内容")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("设置内容").performScrollToNode(hasText("自动检查更新"))
             val autoSwitch = compose.onNodeWithContentDescription("自动检查更新")
             autoSwitch.performClick()
