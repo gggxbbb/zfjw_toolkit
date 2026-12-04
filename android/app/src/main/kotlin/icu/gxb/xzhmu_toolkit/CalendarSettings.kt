@@ -30,6 +30,7 @@ internal fun CalendarSettings(model: ToolkitModel) {
     var permitted by remember { mutableStateOf(calendar.permitted) }
     var editing by rememberSaveable { mutableStateOf<CalendarKind?>(null) }
     var revision by remember { mutableIntStateOf(0) }
+    val failure by SystemCalendar.syncFailure.collectAsState()
     fun reload() {
         enabled = calendar.enabled
         permitted = calendar.permitted
@@ -59,6 +60,8 @@ internal fun CalendarSettings(model: ToolkitModel) {
             })
         if (enabled && !permitted) SettingsRow("授予日历权限", Icons.Rounded.CalendarMonth,
             onClick = { permissions.launch(SystemCalendar.permissions) })
+        if (enabled && permitted && failure != null) SettingsRow("重试日历同步", Icons.Rounded.CalendarMonth,
+            subtitle = failure, enabled = !model.busy, onClick = { update { model.enableCalendar() } })
         if (enabled && permitted) CalendarKind.entries.forEach { kind ->
             val minutes = remember(revision, kind) { calendar.minutes(kind) }
             SettingsRow("${kind.label}提醒", Icons.Rounded.Notifications,

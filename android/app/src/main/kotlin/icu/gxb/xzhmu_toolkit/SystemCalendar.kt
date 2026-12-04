@@ -14,6 +14,9 @@ import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Reminders
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -62,7 +65,7 @@ internal class SystemCalendar(private val context: Context) {
 
     suspend fun setMinutes(kind: CalendarKind, minutes: Set<Int>, database: ToolkitDatabase) = lock.withLock {
         check(preferences.edit().putStringSet(kind.name, minutes.map(Int::toString).toSet()).commit())
-        publish(database)
+        if (enabled) publish(database)
     }
 
     suspend fun enable(database: ToolkitDatabase) = lock.withLock {
@@ -75,6 +78,7 @@ internal class SystemCalendar(private val context: Context) {
         if (enabled) {
             if (permitted) resolver.delete(owned(Calendars.CONTENT_URI), accountSelection, accountArgs)
             check(accounts.removeAccountExplicitly(account)) { "无法移除日历账户" }
+            lastFailure.value = null
         }
     }
 
@@ -112,9 +116,17 @@ internal class SystemCalendar(private val context: Context) {
     }
 
     private suspend fun publish(database: ToolkitDatabase) {
-        check(permitted) { "请在系统设置中授予徐医工具箱日历权限" }
-        database.calendarEntries().forEach { (kind, entries) ->
-            reconcile(calendarId(kind), entries, minutes(kind).sorted())
+        try {
+            if (!permitted) throw SecurityException("请在系统设置中授予徐医工具箱日历权限")
+            database.calendarEntries().forEach { (kind, entries) ->
+                reconcile(calendarId(kind), entries.distinct(), minutes(kind).sorted())
+            }
+            lastFailure.value = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            lastFailure.value = error.localizedMessage ?: "无法写入系统日历"
+            throw error
         }
     }
 
@@ -177,6 +189,8 @@ internal class SystemCalendar(private val context: Context) {
 
     companion object {
         private val lock = Mutex()
+        private val lastFailure = MutableStateFlow<String?>(null)
+        val syncFailure = lastFailure.asStateFlow()
         val permissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
     }
 }
