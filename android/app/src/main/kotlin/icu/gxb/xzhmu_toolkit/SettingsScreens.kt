@@ -106,6 +106,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
                 }
             }
             item { SyncSettings(data.syncPreferences, model) }
+            item { CalendarSettings(model) }
             item {
                 SettingsGroup("宿舍电量") {
                     SettingsRow("宿舍电量与预警", Icons.Rounded.ElectricBolt, dormSubtitle,

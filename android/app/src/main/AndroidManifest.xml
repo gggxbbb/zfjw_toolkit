@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
@@ -8,6 +10,16 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/ToolkitTheme"
         android:usesCleartextTraffic="false">
+        <service android:name=".CalendarAccountService" android:permission="android.permission.BIND_ACCOUNT_AUTHENTICATOR"
+            android:exported="true">
+            <intent-filter><action android:name="android.accounts.AccountAuthenticator" /></intent-filter>
+            <meta-data android:name="android.accounts.AccountAuthenticator" android:resource="@xml/calendar_account" />
+        </service>
+        <service android:name=".CalendarSyncService" android:permission="android.permission.BIND_SYNC_ADAPTER"
+            android:exported="true">
+            <intent-filter><action android:name="android.content.SyncAdapter" /></intent-filter>
+            <meta-data android:name="android.content.SyncAdapter" android:resource="@xml/calendar_sync" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"

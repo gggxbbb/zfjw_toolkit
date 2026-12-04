@@ -118,6 +118,10 @@ class MainActivity : ComponentActivity() {
 
 internal class ToolkitModel(application: Application) : AndroidViewModel(application) {
     private val database = ToolkitDatabase.open(application)
+    val systemCalendar = SystemCalendar(application)
+    suspend fun enableCalendar() = systemCalendar.enable(database)
+    suspend fun saveCalendarReminders(kind: CalendarKind, minutes: Set<Int>) =
+        systemCalendar.setMinutes(kind, minutes, database)
     val store = ToolkitStore(database)
     private val messages = Channel<String>(Channel.BUFFERED)
     val notifications = messages.receiveAsFlow()
@@ -337,6 +341,19 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
 
     init {
         refresh()
+        viewModelScope.launch(Dispatchers.IO) {
+            database.invalidationTracker.createFlow("timetable_terms", "timetable_snapshots", "exam_schedules")
+                .collect {
+                    try {
+                        systemCalendar.refresh(database)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w("SystemCalendar", "系统日历同步失败", error)
+                        message("系统日历同步失败：${error.localizedMessage}")
+                    }
+                }
+        }
     }
 
     fun refresh() {

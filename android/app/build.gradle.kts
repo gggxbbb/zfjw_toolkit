@@ -40,11 +40,13 @@ android {
     }
 
     buildFeatures {
+        resValues = true
         compose = true
         buildConfig = true
     }
 
     defaultConfig {
+        resValue("string", "calendar_account_type", "icu.gxb.xzhmu_toolkit.calendar")
         applicationId = "icu.gxb.xzhmu_toolkit"
         minSdk = 24
         targetSdk = 36
@@ -69,6 +71,7 @@ android {
 
     buildTypes {
         debug {
+            resValue("string", "calendar_account_type", "icu.gxb.xzhmu_toolkit.dev.calendar")
             applicationIdSuffix = ".dev"
         }
         release {
