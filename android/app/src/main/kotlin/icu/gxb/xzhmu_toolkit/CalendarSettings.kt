@@ -8,17 +8,20 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.io.File
 
 private val reminderOptions = mapOf(0 to "开始时", 5 to "提前 5 分钟", 10 to "提前 10 分钟",
     15 to "提前 15 分钟", 30 to "提前 30 分钟", 60 to "提前 1 小时", 1440 to "提前 1 天")
@@ -29,6 +32,15 @@ internal fun CalendarSettings(model: ToolkitModel) {
     var enabled by remember { mutableStateOf(calendar.enabled) }
     var permitted by remember { mutableStateOf(calendar.permitted) }
     var editing by rememberSaveable { mutableStateOf<CalendarKind?>(null) }
+    var choosingExport by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    var preparedName by rememberSaveable { mutableStateOf<String?>(null) }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
+        val file = preparedName?.let { File(context.cacheDir, it) }
+        preparedName = null
+        if (file != null && uri == null) file.delete()
+        if (file != null && uri != null) model.saveCalendarDocument(file, uri)
+    }
     var revision by remember { mutableIntStateOf(0) }
     val failure by SystemCalendar.syncFailure.collectAsState()
     fun reload() {
@@ -62,13 +74,32 @@ internal fun CalendarSettings(model: ToolkitModel) {
             onClick = { permissions.launch(SystemCalendar.permissions) })
         if (enabled && permitted && failure != null) SettingsRow("重试日历同步", Icons.Rounded.CalendarMonth,
             subtitle = failure, enabled = !model.busy, onClick = { update { model.enableCalendar() } })
-        if (enabled && permitted) CalendarKind.entries.forEach { kind ->
+        CalendarKind.entries.forEach { kind ->
             val minutes = remember(revision, kind) { calendar.minutes(kind) }
             SettingsRow("${kind.label}提醒", Icons.Rounded.Notifications,
                 minutes.sortedDescending().joinToString("、") { reminderOptions.getValue(it) }.ifEmpty { "关闭提醒" },
                 enabled = !model.busy, onClick = { editing = kind })
         }
+        SettingsRow("导出 ICS 文件", Icons.Rounded.FileDownload, enabled = !model.busy,
+            onClick = { choosingExport = true })
     }
+    if (choosingExport) AlertDialog(onDismissRequest = { choosingExport = false },
+        title = { Text("导出日历") }, text = {
+            Column {
+                CalendarKind.entries.forEach { kind ->
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        choosingExport = false
+                        model.run({
+                            val bytes = model.exportCalendar(kind)
+                            File.createTempFile("calendar-", ".ics", context.cacheDir).apply { writeBytes(bytes) }
+                        }) { file ->
+                            preparedName = file.name
+                            saveFile.launch("徐医工具箱-${kind.label}.ics")
+                        }
+                    }) { Text(kind.label) }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { choosingExport = false }) { Text("取消") } })
     editing?.let { kind ->
         var selected by rememberSaveable(kind) { mutableStateOf(calendar.minutes(kind).toIntArray()) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text("${kind.label}提醒") },

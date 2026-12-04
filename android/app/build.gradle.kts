@@ -78,7 +78,7 @@ android {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             val commit = providers.exec {
                 commandLine("git", "rev-parse", "HEAD")
             }.standardOutput.asText.get().trim()
@@ -126,6 +126,7 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
     implementation("org.jsoup:jsoup:1.21.2")
+    implementation("net.sf.biweekly:biweekly:0.6.8")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("com.github.zafarkhaja:java-semver:0.10.2")
     implementation("org.apache.commons:commons-csv:1.14.1")

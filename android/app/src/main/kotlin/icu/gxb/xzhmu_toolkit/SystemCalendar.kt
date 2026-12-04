@@ -27,10 +27,10 @@ internal enum class CalendarKind(val label: String, val color: Int, val defaults
     Exams("考试", 0xffa24155.toInt(), setOf(30, 1440)),
 }
 
-private data class CalendarEntry(val key: String, val title: String, val location: String,
+internal data class CalendarEntry(val key: String, val title: String, val location: String,
     val description: String, val start: LocalDateTime, val end: LocalDateTime)
 
-private suspend fun ToolkitDatabase.calendarEntries() = withTransaction {
+internal suspend fun ToolkitDatabase.calendarEntries() = withTransaction {
     val courses = dao().terms().flatMap { stored ->
         val term = stored.toTerm()
         dao().latestTimetable(term.id)?.sessions.orEmpty().map { session ->
@@ -49,7 +49,15 @@ private suspend fun ToolkitDatabase.calendarEntries() = withTransaction {
                     .joinToString(" · "), start, end)
         }
     }
-    mapOf(CalendarKind.Courses to courses, CalendarKind.Exams to exams)
+    mapOf(CalendarKind.Courses to courses, CalendarKind.Exams to exams).mapValues { (_, entries) ->
+        val occurrences = mutableMapOf<String, Int>()
+        entries.distinct().sortedWith(compareBy(CalendarEntry::start, CalendarEntry::end,
+            CalendarEntry::location, CalendarEntry::description)).map { entry ->
+            val ordinal = occurrences.getOrDefault(entry.key, 0)
+            occurrences[entry.key] = ordinal + 1
+            entry.copy(key = "${entry.key}/$ordinal")
+        }
+    }
 }
 
 internal class SystemCalendar(private val context: Context) {
@@ -119,7 +127,7 @@ internal class SystemCalendar(private val context: Context) {
         try {
             if (!permitted) throw SecurityException("请在系统设置中授予徐医工具箱日历权限")
             database.calendarEntries().forEach { (kind, entries) ->
-                reconcile(calendarId(kind), entries.distinct(), minutes(kind).sorted())
+                reconcile(calendarId(kind), entries, minutes(kind).sorted())
             }
             lastFailure.value = null
         } catch (cancelled: CancellationException) {
@@ -144,11 +152,8 @@ internal class SystemCalendar(private val context: Context) {
             resolver.applyBatch(CalendarContract.AUTHORITY, operations)
             operations.clear()
         }
-        val occurrences = mutableMapOf<String, Int>()
         for (entry in entries) {
-            val ordinal = occurrences.getOrDefault(entry.key, 0)
-            occurrences[entry.key] = ordinal + 1
-            val key = "${entry.key}/$ordinal"
+            val key = entry.key
             val signature = JSONArray(listOf(entry.title, entry.location, entry.description,
                 entry.start.toString(), entry.end.toString(), minutes)).toString()
             val previous = existing.remove(key)

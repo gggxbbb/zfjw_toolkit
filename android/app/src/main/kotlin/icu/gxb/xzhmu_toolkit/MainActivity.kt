@@ -88,6 +88,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,6 +121,23 @@ internal class ToolkitModel(application: Application) : AndroidViewModel(applica
     private val database = ToolkitDatabase.open(application)
     val systemCalendar = SystemCalendar(application)
     suspend fun enableCalendar() = systemCalendar.enable(database)
+    suspend fun exportCalendar(kind: CalendarKind) = database.calendarFile(kind, systemCalendar.minutes(kind))
+    fun saveCalendarDocument(file: File, uri: Uri) = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            file.inputStream().use { input ->
+                checkNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "wt")) {
+                    "无法打开保存位置"
+                }.use { output -> input.copyTo(output) }
+            }
+            message("ICS 文件已保存")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            message("ICS 文件保存失败：${error.localizedMessage}")
+        } finally {
+            file.delete()
+        }
+    }
     suspend fun saveCalendarReminders(kind: CalendarKind, minutes: Set<Int>) =
         systemCalendar.setMinutes(kind, minutes, database)
     val store = ToolkitStore(database)
