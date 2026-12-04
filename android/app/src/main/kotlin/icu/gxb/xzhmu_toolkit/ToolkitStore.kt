@@ -185,6 +185,9 @@ internal interface ToolkitDao {
     @Query("SELECT * FROM settings")
     suspend fun settings(): List<Setting>
 
+    @Query("SELECT json FROM settings WHERE key = :key")
+    suspend fun settingJson(key: String): String?
+
     @Query("DELETE FROM settings WHERE key = :key")
     suspend fun deleteSetting(key: String)
 

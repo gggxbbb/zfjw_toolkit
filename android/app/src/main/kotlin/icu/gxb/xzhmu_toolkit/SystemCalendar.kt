@@ -20,7 +20,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDateTime
+import java.util.UUID
 
 internal enum class CalendarKind(val label: String, val color: Int, val defaults: Set<Int>) {
     Courses("课表", 0xff3369a4.toInt(), setOf(10)),
@@ -49,15 +51,46 @@ internal suspend fun ToolkitDatabase.calendarEntries() = withTransaction {
                     .joinToString(" · "), start, end)
         }
     }
-    mapOf(CalendarKind.Courses to courses, CalendarKind.Exams to exams).mapValues { (_, entries) ->
-        val occurrences = mutableMapOf<String, Int>()
-        entries.distinct().sortedWith(compareBy(CalendarEntry::start, CalendarEntry::end,
-            CalendarEntry::location, CalendarEntry::description)).map { entry ->
-            val ordinal = occurrences.getOrDefault(entry.key, 0)
-            occurrences[entry.key] = ordinal + 1
-            entry.copy(key = "${entry.key}/$ordinal")
+    val keyedCourses = courses.distinct().groupBy(CalendarEntry::key).flatMap { (key, sessions) ->
+        sessions.sortedWith(compareBy(CalendarEntry::location, CalendarEntry::description)).mapIndexed { index, entry ->
+            entry.copy(key = "$key/$index")
         }
     }
+    mapOf(CalendarKind.Courses to keyedCourses, CalendarKind.Exams to dao().identifyExams(exams))
+}
+
+private suspend fun ToolkitDao.identifyExams(exams: List<CalendarEntry>): List<CalendarEntry> {
+    val setting = "calendar.exam.identities"
+    val previousJson = settingJson(setting)
+    val previous = previousJson?.let(::JSONObject) ?: JSONObject()
+    val next = JSONObject()
+    val result = exams.distinct().groupBy(CalendarEntry::key).flatMap { (group, entries) ->
+        val old = previous.optJSONObject(group) ?: JSONObject()
+        val signatures = entries.associateBy {
+            JSONArray(listOf(it.start.toString(), it.end.toString(), it.location, it.description)).toString()
+        }
+        val removed = old.keys().asSequence().filter { it !in signatures }.toList()
+        val addedCount = signatures.keys.count { !old.has(it) }
+        val retainedIds = signatures.keys.filter(old::has).map(old::getString).toSet()
+        val identities = JSONObject()
+        next.put(group, identities)
+        signatures.map { (signature, entry) ->
+            // 只有一旧一新时才能确定是哪一场考试调整了时间或考场。
+            val id = when {
+                old.has(signature) -> old.getString(signature)
+                removed.size == 1 && addedCount == 1 -> old.getString(removed.single())
+                else -> {
+                    val initial = UUID.nameUUIDFromBytes("$group/$signature".toByteArray()).toString()
+                    if (initial in retainedIds) UUID.randomUUID().toString() else initial
+                }
+            }
+            identities.put(signature, id)
+            entry.copy(key = id)
+        }
+    }
+    val encoded = next.toString()
+    if (previousJson != encoded && (result.isNotEmpty() || previousJson != null)) putSetting(Setting(setting, encoded))
+    return result
 }
 
 internal class SystemCalendar(private val context: Context) {

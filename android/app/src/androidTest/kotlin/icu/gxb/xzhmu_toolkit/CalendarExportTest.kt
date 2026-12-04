@@ -38,6 +38,19 @@ class CalendarExportTest {
             assertEquals(exam.note, first.description.value)
             assertEquals(setOf(-1800000L, -86400000L), first.alarms.map { it.trigger.duration.toMillis() }.toSet())
             assertEquals(first.uid.value, export(CalendarKind.Exams, setOf(30, 1440)).uid.value)
+            val later = exam.copy(time = "2026-09-21 (09:00-11:00)")
+            store.saveExams(ExamCapture("test", "秋季", listOf(exam, later)))
+            val two = Biweekly.parse(db.calendarFile(CalendarKind.Exams, emptySet()).decodeToString()).first().events
+            val laterUid = two.single { it.dateStart.value.after(first.dateStart.value) }.uid.value
+            store.saveExams(ExamCapture("test", "秋季", listOf(later)))
+            val remaining = Biweekly.parse(db.calendarFile(CalendarKind.Exams, emptySet()).decodeToString()).first()
+            assertEquals(laterUid, remaining.events.single().uid.value)
+            store.saveExams(ExamCapture("test", "秋季", listOf(later.copy(venue = "新考场"))))
+            val moved = Biweekly.parse(db.calendarFile(CalendarKind.Exams, emptySet()).decodeToString()).first()
+            assertEquals(laterUid, moved.events.single().uid.value)
+            store.saveExams(ExamCapture("test", "秋季", listOf(exam.copy(time = "待定"))))
+            val error = runCatching { db.calendarFile(CalendarKind.Exams, emptySet()) }.exceptionOrNull()
+            assertEquals("没有已确定时间的考试可供导出", error?.message)
         } finally {
             db.close()
         }
