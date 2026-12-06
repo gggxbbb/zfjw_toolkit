@@ -13,6 +13,10 @@ import java.util.UUID
 internal suspend fun ToolkitDatabase.calendarFile(kind: CalendarKind, minutes: Set<Int>): ByteArray {
     val entries = calendarEntries().getValue(kind)
     require(entries.isNotEmpty()) { "没有已确定时间的${kind.label}可供导出" }
+    return calendarBytes(kind, entries, minutes)
+}
+
+internal fun calendarBytes(kind: CalendarKind, entries: List<CalendarEntry>, minutes: Set<Int>): ByteArray {
     val calendar = ICalendar().apply {
         setProductId("-//Xzhmu Toolkit//Academic Calendar//ZH")
         setName("徐医工具箱 · ${kind.label}")

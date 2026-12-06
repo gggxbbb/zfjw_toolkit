@@ -1,14 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
-import android.content.ContentResolver
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,15 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import org.apache.commons.io.input.BoundedInputStream
-import java.nio.ByteBuffer
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -71,7 +59,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     var editGoals by rememberSaveable { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<ReleaseUpdate.Available?>(null) }
-    val context = LocalContext.current
+    val context = LocalStorageContext.current
     val busy = LocalBusy.current
     val scope = rememberCoroutineScope()
     val (_, dormSnapshot) = rememberElectricitySnapshot()
@@ -93,7 +81,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
         Content(padding, modifier = Modifier.testTag("设置内容")) {
             item {
                 SettingsGroup("外观与显示") {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (supportsDynamicColor) {
                         SettingsRow(
                             title = "跟随系统动态配色", icon = Icons.Rounded.Palette,
                             trailing = {
@@ -102,7 +90,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
                             },
                         )
                     }
-                    ThemePreview(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && data.dynamicColorEnabled)
+                    ThemePreview(supportsDynamicColor && data.dynamicColorEnabled)
                 }
             }
             item { SyncSettings(data.syncPreferences, model) }
@@ -270,7 +258,7 @@ private fun AppBadge() {
     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            Image(painterResource(R.mipmap.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(48.dp))
+            ToolkitAppIcon(Modifier.size(48.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("徐医工具箱", style = MaterialTheme.typography.titleMedium)
@@ -284,35 +272,26 @@ private fun AppBadge() {
         }
     }
 }
-
-internal fun openProjectLink(context: Context, model: ToolkitModel, url: String) {
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    } catch (_: android.content.ActivityNotFoundException) {
-        model.message("请安装浏览器后打开链接")
-    }
-}
-
 @Composable
 internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Unit) {
-    val resolver = LocalContext.current.contentResolver
+    val resolver = documentStorage()
     val busy = LocalBusy.current
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
     var replace by remember { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     var csvTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val open = rememberDocumentOpen { uri ->
         if (uri != null) model.run({
             val text = resolver.readDocument(uri, 64 * 1024 * 1024)
             model.store.previewBackup(BackupDocument.parse(text))
         }) { preview = it }
     }
-    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val saveBackup = rememberDocumentSave("application/json") { uri ->
         if (uri != null) model.run({
             resolver.writeDocument(uri, model.store.exportBackup().encode().toByteArray(Charsets.UTF_8))
         }) { model.message("完整备份已保存") }
     }
-    val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+    val saveCsv = rememberDocumentSave("text/csv") { uri ->
         if (uri != null) {
             val target = csvTarget
             val current = data.grades
@@ -408,16 +387,4 @@ internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Un
             }
         }
     }
-}
-
-internal fun ContentResolver.readDocument(uri: Uri, limit: Int): String =
-    checkNotNull(openInputStream(uri)) { "无法打开所选文件" }.use { input ->
-        val bytes = BoundedInputStream.builder().setInputStream(input).setMaxCount(limit.toLong() + 1)
-            .setPropagateClose(false).get().use { it.readBytes() }
-        require(bytes.size <= limit) { "文件超过 ${limit / (1024 * 1024)} MB" }
-        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
-    }
-
-private fun ContentResolver.writeDocument(uri: Uri, bytes: ByteArray) {
-    checkNotNull(openOutputStream(uri, "wt")) { "无法打开保存位置" }.use { it.write(bytes) }
 }

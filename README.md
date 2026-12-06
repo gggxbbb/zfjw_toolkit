@@ -36,6 +36,20 @@
 - **学校页面直连认证**：数字徐医登录验证全程由学校官方页面在应用内 WebView 中处理，应用不收集或保存用户的账号与密码。
 - **最小网络访问**：应用联网仅用于用户触发或配置的学校教务同步、宿舍水电查询，以及用户主动点击的 GitHub 版本更新检查。
 
+## Windows 桌面版
+
+Windows x64 桌面版使用 Compose Multiplatform，与 Android 共用学业页面、业务规则、Room 数据库定义和 JSON 备份格式。运行需要 Microsoft Edge WebView2 Runtime。应用数据保存在 `%LOCALAPPDATA%\XzhmuToolkit`，可通过「设置 → 数据与备份」导入 Android 导出的完整备份。
+
+在仓库根目录使用 JDK 17 构建：
+
+```powershell
+.\android\gradlew.bat -p desktop createDistributable
+```
+
+构建完成后，双击 `desktop\build\compose\binaries\main\app\XzhmuToolkit\XzhmuToolkit.exe`。复制到其他电脑时，请复制整个 `XzhmuToolkit` 文件夹，其中包含运行环境。使用 `packageExe` 构建 Windows 安装包。
+
+教务同步在独立的 WebView2 窗口打开数字徐医。日历设置支持导出 ICS，也可以在数据变更时自动更新本地课表和考表日历文件。
+
 ## 开发与构建
 
 ### 环境要求

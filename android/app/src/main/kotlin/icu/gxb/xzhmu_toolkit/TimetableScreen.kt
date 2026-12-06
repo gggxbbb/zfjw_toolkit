@@ -2,7 +2,6 @@
 
 package icu.gxb.xzhmu_toolkit
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -165,7 +164,7 @@ internal fun TimetableScreen(
             else -> history = false
         }
     }
-    BackHandler(history, onBack = closeHistory)
+    ToolkitBackHandler(history, closeHistory)
     ToolkitScreen(
         title = when {
             comparison != null -> "课表差异"

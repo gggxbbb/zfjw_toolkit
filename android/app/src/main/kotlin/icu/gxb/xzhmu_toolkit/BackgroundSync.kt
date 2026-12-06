@@ -1,10 +1,5 @@
 package icu.gxb.xzhmu_toolkit
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.webkit.CookieManager
-
 internal val syncIntervals = listOf(0, 6, 12, 24)
 internal const val keepAliveCooldownMillis = 45 * 60_000L
 
@@ -38,20 +33,7 @@ internal data class BackgroundSyncState(
 internal enum class StartupSyncDecision { NoCookie, Offline, NothingDue, DataSync, SessionKeepAlive }
 
 internal data class SyncEnvironment(val hasCookie: Boolean, val connected: Boolean, val wifi: Boolean) {
-    companion object {
-        fun read(context: Context): SyncEnvironment {
-            val cookies = CookieManager.getInstance()
-            val hasCookie = listOf(portalUrl, "https://$academicHost/", "https://$authHost/authserver/", "https://xzhmu.edu.cn/")
-                .any { !cookies.getCookie(it).isNullOrBlank() }
-            val network = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
-            val capabilities = network.activeNetwork?.let(network::getNetworkCapabilities)
-            return SyncEnvironment(
-                hasCookie,
-                capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
-                capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
-            )
-        }
-    }
+    companion object
 }
 
 internal class StartupSyncScheduler {

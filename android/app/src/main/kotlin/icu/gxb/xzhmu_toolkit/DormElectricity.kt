@@ -1,7 +1,5 @@
 package icu.gxb.xzhmu_toolkit
 
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +43,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,14 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -515,8 +510,8 @@ internal class WanxiaoClient(private val credentials: DormAccount) {
     }
 }
 
-internal class ElectricityHistory(context: Context) {
-    val storage: SharedPreferences = context.getSharedPreferences("dorm_electricity", Context.MODE_PRIVATE)
+internal class ElectricityHistory(context: StorageContext) {
+    val storage = context.preferences("dorm_electricity")
     val room get() = storage.getString("room", "").orEmpty()
     val meterType get() = storage.getString("meter_type", "").orEmpty()
     val threshold get() = storage.getString("threshold", defaultLowBalanceKwh.toString())!!.toDoubleOrNull() ?: defaultLowBalanceKwh
@@ -814,14 +809,9 @@ internal fun evaluateElectricityAlert(
 
 @Composable
 internal fun rememberElectricitySnapshot(): Pair<ElectricityHistory, DormElectricitySnapshot> {
-    val context = LocalContext.current
+    val context = LocalStorageContext.current
     val history = remember(context) { ElectricityHistory(context) }
-    var revision by remember { mutableIntStateOf(0) }
-    DisposableEffect(history) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
-        history.storage.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { history.storage.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
+    val revision = preferenceRevision(history.storage)
     val snapshot = remember(history, revision) { history.snapshot() }
     return history to snapshot
 }

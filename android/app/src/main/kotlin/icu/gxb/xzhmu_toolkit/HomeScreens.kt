@@ -64,7 +64,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -177,7 +176,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
     val updates = data.unreadChanges.sortedBy { it.kind != CaptureKind.Grades }
     var selection by remember { mutableStateOf<HomeDetail?>(null) }
     var configure by rememberSaveable { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
+    val openLink = rememberProjectLinkOpener(model)
     val (_, dormSnapshot) = rememberElectricitySnapshot()
     val (updateStore, updateSnapshot) = rememberReleaseUpdateSnapshot()
     val visibleUpdate = updateSnapshot.visibleUpdate
@@ -242,7 +241,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
                             HomeCard.AppUpdate -> visibleUpdate?.let { update ->
                                 HomeAppUpdateCard(
                                     update = update,
-                                    onOpen = { openProjectLink(context, model, update.url) },
+                                    onOpen = { openLink(update.url) },
                                     onDismiss = { updateStore.dismiss(update.tag) },
                                 )
                             }

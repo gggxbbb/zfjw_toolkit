@@ -62,6 +62,8 @@ class AcademicTest {
         val old = capture.sessions.first()
         assertTrue(diffTimetable(listOf(old), listOf(old.copy(adjusted = !old.adjusted))).isEmpty())
         assertEquals("调整", diffTimetable(listOf(old), listOf(old.copy(location = "另一教室"))).single().action)
+        assertEquals(listOf(2), parseWeeks("第2周"))
+        assertEquals(listOf(1, 3, 5), parseWeeks("第1周、第3-5周（单周）"))
         assertThrows(IllegalArgumentException::class.java) { parseWeeks("1-3周、无效") }
     }
 

@@ -151,7 +151,7 @@ internal fun validateTerm(monday: LocalDate, weeks: Int, lastWeek: Int) {
     require(weeks >= lastWeek) { "总周数至少需要覆盖最后一个课次所在的第 $lastWeek 周" }
 }
 
-private val weekPattern = Regex("""(\d+)(?:-(\d+))?(?:周)?(?:\(([单双])(?:周)?\))?""")
+private val weekPattern = Regex("""第?(\d+)(?:-(\d+))?(?:周)?(?:\(([单双])(?:周)?\))?""")
 private val periodPattern = Regex("""[（(](\d+)(?:-(\d+))?节[）)]\s*(.+)""")
 private val unknownSymbol = Regex("[\u25a0-\u27ff]$")
 

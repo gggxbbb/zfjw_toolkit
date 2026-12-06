@@ -1,20 +1,16 @@
 package icu.gxb.xzhmu_toolkit
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 internal val XzhmuLightColorScheme = lightColorScheme(
@@ -109,13 +105,7 @@ internal val XzhmuShapes = Shapes(
 @Composable
 internal fun ToolkitTheme(dynamicColor: Boolean = true, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val palette = when {
-        Build.VERSION.SDK_INT >= 31 && dynamicColor && dark -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= 31 && dynamicColor -> dynamicLightColorScheme(context)
-        dark -> XzhmuDarkColorScheme
-        else -> XzhmuLightColorScheme
-    }
+    val palette = platformPalette(dynamicColor, dark)
     CompositionLocalProvider(
         LocalExtendedColors provides if (dark) darkExtendedColors else lightExtendedColors,
         LocalCardContainer provides if (dark) palette.surfaceContainerLow else palette.surfaceContainerLowest,

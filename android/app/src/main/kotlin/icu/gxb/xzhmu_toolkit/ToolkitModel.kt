@@ -1,0 +1,306 @@
+package icu.gxb.xzhmu_toolkit
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.Instant
+
+internal class ToolkitModel(private val application: ToolkitApplication) : PlatformViewModel(application) {
+    private val database = ToolkitDatabase.open(application)
+    val systemCalendar = SystemCalendar(application)
+    suspend fun enableCalendar() = systemCalendar.enable(database)
+    suspend fun exportCalendar(kind: CalendarKind) = database.calendarFile(kind, systemCalendar.minutes(kind))
+    suspend fun saveCalendarReminders(kind: CalendarKind, minutes: Set<Int>) =
+        systemCalendar.setMinutes(kind, minutes, database)
+    val store = ToolkitStore(database)
+    private val messages = Channel<String>(Channel.BUFFERED)
+    val notifications = messages.receiveAsFlow()
+    var data by mutableStateOf<ToolkitData?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var loadError by mutableStateOf<String?>(null)
+        private set
+    var selectedTerm by mutableStateOf<String?>(null)
+    var selectedWeek by mutableStateOf<Int?>(null)
+    var backgroundSync by mutableStateOf(BackgroundSyncState())
+        private set
+    private val dataAccess = Mutex()
+    var dormRefreshing by mutableStateOf(false)
+        private set
+    private val startupSyncScheduler = StartupSyncScheduler()
+    private val dormRefreshScheduler = DormRefreshScheduler()
+    private val releaseUpdateScheduler = ReleaseUpdateScheduler()
+    private var headless: HeadlessCapture? = null
+    private var backgroundJob: Job? = null
+    private var dormRefreshJob: Job? = null
+    private var releaseUpdateInFlight = false
+    private var foregroundCaptures = 0
+
+    private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
+        val settings = data?.syncPreferences ?: return StartupSyncDecision.NothingDue
+        val pendingRecovery = backgroundSync.status == SyncIndicatorStatus.PartialOrFailed ||
+            backgroundSync.status == SyncIndicatorStatus.NeedsAuth
+        return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, elapsedMillis()).also {
+            backgroundSync = when (it) {
+                StartupSyncDecision.NoCookie -> backgroundSync.copy(
+                    status = if (pendingRecovery) backgroundSync.status else SyncIndicatorStatus.Idle,
+                    session = if (backgroundSync.session == SessionHealth.Expired) SessionHealth.Expired else SessionHealth.NotSignedIn,
+                )
+                StartupSyncDecision.Offline -> if (pendingRecovery) backgroundSync else backgroundSync.copy(status = SyncIndicatorStatus.Offline)
+                else -> backgroundSync
+            }
+        }
+    }
+
+    suspend fun checkBackgroundOnForeground() {
+        if (!canStartBackgroundSync()) return
+        val settings = data?.syncPreferences ?: return
+        if (!settings.autoOnLaunch && !settings.keepSessionAlive) return
+        val stateBeforeCheck = backgroundSync
+        val environment = withContext(Dispatchers.IO) { SyncEnvironment.read(application, settings.wifiOnly) }
+        if (!canStartBackgroundSync() || backgroundSync !== stateBeforeCheck) return
+        val purpose = when (planStartupSync(environment)) {
+            StartupSyncDecision.DataSync -> CapturePurpose.DataSync
+            StartupSyncDecision.SessionKeepAlive -> CapturePurpose.SessionKeepAlive
+            else -> return
+        }
+        val capturing = purpose == CapturePurpose.DataSync
+        val previousModules = backgroundSync.modules
+        val unresolved = if (!capturing && backgroundSync.status == SyncIndicatorStatus.PartialOrFailed) backgroundSync.issues else emptyList()
+        backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
+            issues = unresolved, modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
+        val runner = HeadlessCapture(application, purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues ->
+            startOnlineSave(batch, issues)
+        }
+        headless = runner
+        backgroundJob = viewModelScope.launch {
+            try {
+                val outcome = runner.run { progress ->
+                    if (capturing) backgroundSync = backgroundSync.copy(modules = progress.map { module ->
+                        module.copy(checkedAt = previousModules.firstOrNull { it.kind == module.kind }?.checkedAt)
+                    })
+                }
+                val now = Instant.now().epochSecond
+                val issues = (unresolved + outcome.issues).distinct()
+                val status = when {
+                    outcome.needsAuth -> SyncIndicatorStatus.NeedsAuth
+                    outcome.batch != null -> backgroundSync.status
+                    issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
+                    capturing -> SyncIndicatorStatus.UpToDate
+                    else -> SyncIndicatorStatus.Idle
+                }
+                backgroundSync = backgroundSync.copy(
+                    status = status,
+                    session = when {
+                        outcome.needsAuth -> SessionHealth.Expired
+                        outcome.sessionVerified -> SessionHealth.Valid
+                        else -> backgroundSync.session
+                    },
+                    sessionCheckedAt = if (outcome.sessionVerified || outcome.needsAuth) now else backgroundSync.sessionCheckedAt,
+                    lastSuccessAt = if (status == SyncIndicatorStatus.UpToDate) now else backgroundSync.lastSuccessAt,
+                    modules = if (capturing) backgroundSync.modules else previousModules,
+                    issues = issues,
+                )
+                if (status == SyncIndicatorStatus.UpToDate) {
+                    delay(2_000)
+                    if (backgroundSync.status == status) backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.Idle)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logWarning("Toolkit", "静默同步失败", error)
+                backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = (unresolved + "静默同步失败，请重试").distinct())
+            } finally {
+                if (headless === runner) headless = null
+            }
+        }
+    }
+
+    fun refreshDormElectricityOnOpen() {
+        val history = ElectricityHistory(application)
+        val shouldRun = dormRefreshScheduler.shouldRefresh(
+            configured = history.isConfigured,
+            policy = history.autoRefreshPolicy,
+            lastReadingTime = history.snapshot().latest?.time ?: 0L,
+            nowMillis = System.currentTimeMillis(),
+            elapsedMillis = elapsedMillis(),
+            inFlight = dormRefreshing,
+        )
+        if (shouldRun) refreshDormElectricityNow()
+    }
+
+    fun refreshDormElectricityNow(onFinished: ((Result<DormQueryResult>) -> Unit)? = null) {
+        if (dormRefreshing) return
+        dormRefreshing = true
+        dormRefreshJob = viewModelScope.launch {
+            try {
+                val result = refreshDormElectricity(ElectricityHistory(application))
+                onFinished?.invoke(result)
+            } finally {
+                dormRefreshing = false
+            }
+        }
+    }
+
+    fun checkReleaseUpdateOnOpen() {
+        val store = ReleaseUpdateStore(application)
+        val shouldRun = releaseUpdateScheduler.shouldCheck(
+            enabled = store.autoCheckEnabled,
+            lastSuccessAt = store.lastCheckedAt,
+            lastAttemptAt = store.lastAttemptAt,
+            nowMillis = System.currentTimeMillis(),
+            elapsedMillis = elapsedMillis(),
+            inFlight = releaseUpdateInFlight,
+        )
+        if (!shouldRun) return
+        releaseUpdateInFlight = true
+        viewModelScope.launch {
+            try {
+                performReleaseUpdateCheck(store)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logWarning("Toolkit", "自动检查更新失败", error)
+            } finally {
+                releaseUpdateInFlight = false
+            }
+        }
+    }
+
+    private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true
+
+    fun startOnlineSave(batch: CaptureBatch, issues: List<String>, checkedAt: Long = Instant.now().epochSecond) =
+        viewModelScope.async {
+            dataAccess.withLock {
+                val (summaries, latest) = try {
+                    withContext(Dispatchers.IO) { store.applyOnlineCapture(batch, checkedAt, issues) to store.load() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    recordCaptureFailure(listOf(error.localizedMessage ?: "无法保存教务数据"))
+                    throw error
+                }
+                data = latest
+                recordOnlineResult(summaries, checkedAt, issues)
+            }
+        }
+
+    fun recordCaptureFailure(issues: List<String>) = recordOnlineResult(emptyMap(), Instant.now().epochSecond, issues)
+
+    private fun recordOnlineResult(summaries: Map<CaptureKind, String>, checkedAt: Long, issues: List<String>) {
+        val attempted = summaries.keys + CaptureKind.entries.filter { kind -> issues.any { it.startsWith("${kind.label}：") } }
+        val unresolved = backgroundSync.issues.filter { message ->
+            CaptureKind.entries.any { it !in attempted && message.startsWith("${it.label}：") }
+        } + issues
+        backgroundSync = backgroundSync.copy(
+            status = if (unresolved.isEmpty()) SyncIndicatorStatus.UpToDate else SyncIndicatorStatus.PartialOrFailed,
+            session = if (summaries.isNotEmpty()) SessionHealth.Valid else backgroundSync.session,
+            sessionCheckedAt = if (summaries.isNotEmpty()) checkedAt else backgroundSync.sessionCheckedAt,
+            lastSuccessAt = if (summaries.isNotEmpty() && issues.isEmpty()) checkedAt else backgroundSync.lastSuccessAt,
+            modules = backgroundSync.modules.map { module ->
+                val summary = summaries[module.kind]
+                val issue = issues.firstOrNull { it.startsWith("${module.kind.label}：") }
+                when {
+                    summary != null -> module.copy(status = SyncStep.Complete, checkedAt = checkedAt, summary = summary)
+                    issue != null -> module.copy(status = SyncStep.Skipped, checkedAt = checkedAt, summary = "同步失败")
+                    else -> module
+                }
+            },
+            issues = unresolved.distinct(),
+        )
+    }
+
+    fun cancelBackgroundSync() {
+        backgroundJob?.cancel()
+        backgroundJob = null
+        headless?.close()
+        headless = null
+        if (backgroundSync.status in listOf(SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession, SyncIndicatorStatus.UpToDate)) {
+            backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.Idle,
+                modules = backgroundSync.modules.map { if (it.status == SyncStep.Active) it.copy(status = SyncStep.Pending) else it })
+        }
+    }
+
+    fun enterForegroundCapture() {
+        cancelBackgroundSync()
+        foregroundCaptures++
+    }
+
+    fun leaveForegroundCapture() {
+        foregroundCaptures--
+    }
+
+    init {
+        refresh()
+        viewModelScope.launch(Dispatchers.IO) {
+            database.invalidationTracker.createFlow("timetable_terms", "timetable_snapshots", "exam_schedules")
+                .collect {
+                    try {
+                        systemCalendar.refresh(database)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        logWarning("SystemCalendar", "系统日历同步失败", error)
+                        message("系统日历同步失败：${error.localizedMessage}")
+                    }
+                }
+        }
+    }
+
+    fun refresh() {
+        loadError = null
+        run(store::load, onFailure = { loadError = it }, onSuccess = { data = it })
+    }
+
+    fun message(text: String) {
+        messages.trySend(text)
+    }
+
+    fun update(operation: suspend ToolkitStore.() -> Unit, onSuccess: () -> Unit = {}) =
+        run({ store.operation(); store.load() }, onSuccess = { data = it; onSuccess() })
+
+    fun setting(key: String, value: Any?, onSuccess: () -> Unit = {}) =
+        update({ setSetting(key, value) }, onSuccess)
+
+    fun <T> run(
+        operation: suspend () -> T,
+        onFailure: (String) -> Unit = ::message,
+        onSuccess: (T) -> Unit,
+    ) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                dataAccess.withLock {
+                    val next = withContext(Dispatchers.IO) { operation() }
+                    onSuccess(next)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logWarning("Toolkit", "操作失败", error)
+                onFailure(error.message ?: "操作失败，请重试")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        headless?.close()
+        database.close()
+    }
+}

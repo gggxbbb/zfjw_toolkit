@@ -12,13 +12,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class HeadlessCaptureOutcome(
-    val batch: CaptureBatch?,
-    val modules: List<ModuleSyncState>,
-    val sessionVerified: Boolean,
-    val needsAuth: Boolean,
-    val issues: List<String>,
-)
 
 internal class HeadlessCapture(
     context: Context,
