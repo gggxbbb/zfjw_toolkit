@@ -1,10 +1,12 @@
 # 02 — 教务更新闭环与跨页联动
 
-**What to build:** 打通教务更新的「单条/全量已读、详情跳转对应页面、历史变更回看」闭环；为课程进度页增加状态筛选、倒计时排序与点击跳转课表对应周；增强课表页工具入口发现性与历史快照检索；并支持在成绩页目标预测卡片内原位修改 GPA 目标。
+**What to build:** 支持单独或批量确认教务更新，从更新详情跳转到对应页面，按模块查看历史。课程进度页支持筛选、排序和跳转课表。课表提供工具菜单和历史快照搜索，成绩页可直接修改 GPA 目标。
 
-**Blocked by:** None — 可独立启动（因与 `01` 均修改 `TimetableScreen.kt`，建议在 `01` 合入后顺序实施以减少冲突）。
+**Blocked by:** None
 
 **Status:** ready-for-agent
+
+**完成版本** 2.4.0
 
 **Spec:** `../spec.md` §1、§4
 
@@ -13,7 +15,7 @@
 ### 1. 教务更新细化已读、详情直达与历史回看（`ToolkitStore.kt`, `HomeScreens.kt`, `HomeUpdates.kt`, `SyncStatusUi.kt`）
 - 在 `ToolkitDao` 中增加 `recentChanges(limit: Int)`，执行 `SELECT * FROM academic_changes ORDER BY capturedAt DESC, id ASC LIMIT :limit`。`ToolkitStore.recentChanges(limit: Int = 100)` 将上限传给 DAO，返回含 `isRead` 的 `List<StoredChange>`。备份导出继续通过 `changes()` 读取全部记录，保持 Room 表结构和备份格式不变。
 - `HomeDetail.Update` 底部增加：
-  - 点击「前往查看」打开对应页面。课表更新打开 `Destination.Timetable`。若学期存在，先设置 `model.selectedTerm = change.term`，再用 `change.afterSession?.week ?: change.beforeSession?.week` 设置 `model.selectedWeek`。两项周次均为空时保留当前周。考表更新打开 `Destination.Exams`，成绩和教学计划更新打开 `Destination.Grades`。
+  - 点击「前往查看」打开对应页面。课表更新通过 `model.selectTimetableWeek` 设置学期和周次，再打开 `Destination.Timetable`。目标周取 `change.afterSession?.week ?: change.beforeSession?.week`。两项周次均为空时保留当前周。考表更新打开 `Destination.Exams`，成绩和教学计划更新打开 `Destination.Grades`。
   - 次按钮「标为已读」（仅未读时展示），调用 `markChangesRead(listOf(change.id))` 并关闭弹窗。
 - `HomeDetail.Updates`（「查看全部 X 项更新」弹窗）增加底部 `footer` 提供「全部标为已读」。
 - `HomeDetail.Course` / `HomeDetail.Examination` 附带的变更提示框补充「标为已读」操作按钮；同步核对并更新 `README.md` 对应描述。
@@ -35,12 +37,14 @@
 
 ## 验收清单
 
-- [ ] 首页和历史详情均可直达对应课表周、考表或成绩页。新增和调整的课次定位到变更后的周次，取消的课次定位到原周次。支持单条和全部标为已读。
-- [ ] 真实数据库中有超过 100 条记录时，历史页面仅查询最近 100 条，保留已读状态并在结果内按模块筛选。时间相同的记录按 `id` 升序排列。备份包含全部记录。
-- [ ] 课程进度页支持按状态筛选、按结课倒计时/开课时间排序，点击卡片可准确跳至课表对应周。
-- [ ] 课表顶栏「更多」可打开学期/设置/历史快照/考表工具面板；历史快照详情支持搜索与周次筛选。
-- [ ] 成绩页目标预测内可直接修改 GPA 目标并即时刷新所需/预计 GPA。
-- [ ] `CourseProgressTest`、`HomeUpdatesTest`、`CourseProgressUiTest` 等测试通过。
-- [ ] 窄屏、宽屏、明暗主题真机/模拟器检查通过。
+- [x] 首页和历史详情可直达对应课表周、考表或成绩页。新增和调整的课次定位到变更后的周次，取消的课次定位到原周次。支持单条和全部标为已读。
+- [x] 历史页查询最近 100 条变更，保留已读状态，在结果内按模块筛选。时间相同的记录按 `id` 升序排列。备份包含全部记录。
+- [x] 课程进度支持按状态筛选，按结课倒计时或开课时间排序。点按课程可跳至课表对应周。
+- [x] 课表顶栏「更多」可打开学期设置、历史快照和考表等工具。历史快照详情支持搜索和周次筛选。
+- [x] 在成绩页修改 GPA 目标后，所需和预计 GPA 即时更新。
+- [x] `CourseProgressTest`、`HomeUpdatesTest`、`CourseProgressUiTest` 等测试通过。
+- [x] 窄屏、宽屏和明暗主题的模拟器检查通过。
 
 ## Comments
+
+2026-12-25 `OnlineCaptureTest` 在 Room 中写入 102 条变更，验证同一时间的记录排序、历史页的 100 条上限及备份的全部 102 条记录。模拟器覆盖四类更新跳转、已读操作和批量确认期间新增的未读记录。

@@ -2,14 +2,7 @@
 
 ## 1. 背景、设计原则与技术约束
 
-本规范以 Android 版 `2.3.0`（`versionCode=14`）为基准，覆盖首页、课表、成绩、宿舍电量和教务同步中的常用操作与异常处理。
-
-- 已绑定宿舍电表后，打开详情页需要下滑一整屏以上才能看到电量概览与近 7 日用电趋势；
-- 成绩页在搜索或筛选「不及格」时，早先学期的命中记录仍默认折叠；开启「仅看学位课」后，学期表头 GPA 与学分仍展示全量课程口径；
-- 课表 5 天视图会直接隐藏周六/周日的课次与考试而没有任何提示；设置开学日期时 `DatePicker` 禁用周二至周日却无说明与快捷预设；
-- 教务更新只能通过首页「我知道了」一次性全部标为已读，详情弹窗内无法单条确认、无法直达对应页面，误关后也没有历史回看入口；
-- 教务同步 WebView 在交互态缺少后退/刷新控制，单模块响应缓慢时只能硬等 60 秒超时，后台登录过期或部分失败在首页不够显眼；
-- 课程进度页缺少筛选、排序与点击定位课表周次；目标预测卡片无法原位修改 GPA 目标；Android 端缺少长按图标快捷方式与桌面微件。
+本规范覆盖 Android 版首页、课表、成绩、宿舍电量和教务同步中的常用操作与异常处理。各工单的验收清单与测试记录见第 2 节的链接。
 
 ### 设计原则与技术约束
 
@@ -35,12 +28,10 @@
 | **Phase 3** | 教务同步可控性与全局手感 | [`issues/03-capture-control-and-global-ergonomics.md`](issues/03-capture-control-and-global-ergonomics.md) | 控制网页和同步进度，提示同步异常，下拉刷新，复制详情 | 教务采集与 Android 界面 | 中 |
 | **Phase 4** | Android 系统级入口 | [`issues/04-android-shortcuts-and-widget.md`](issues/04-android-shortcuts-and-widget.md) | 长按图标直达高频页（Shortcuts）+ 桌面微件（下节课/宿舍电量） | 仅 Android | 中 |
 
-### 版本节奏建议
+### 版本范围
 
-当前基线为 `android/version.properties`：`versionName=2.3.0`、`versionCode=14`。
-
-- **Phase 1–3** 属于面向用户的显著界面与交互升级（向后兼容），完成后可发布 **`v2.4.0`**（`versionCode=15`）；
-- **Phase 4**（Shortcuts + 桌面微件）可合并至 `v2.4.0`，也可作为独立 **`v2.5.0`**（`versionCode=16`）迭代（当前工单标记为 `needs-triage`，由维护者确认排期）。
+- `2.4.0`（`versionCode=15`）包含工单 01–03，沿用现有数据库与备份格式。
+- 工单 04 对应 Android 快捷方式和桌面微件，状态为 `needs-triage`，排期待定。
 
 ---
 
@@ -49,13 +40,12 @@
 ### 3.1 宿舍电量页信息层级重构与一键粘贴引导
 
 - **涉及文件**：`android/app/src/main/kotlin/icu/gxb/xzhmu_toolkit/DormElectricity.kt`
-- **现状问题**：`DormElectricitySettingsScreen` 即使在 `snapshot.configured == true` 时，仍将「企业微信账号接入（含空输入框）」「自动刷新策略」「目标宿舍与自动重绑」「低电量预警」排在最前面，用户必须下滑一整屏以上才能看到真正高频查看的电量概览、近 7 日用电柱状图与月度统计。
 - **改进设计**：
   1. **已绑定状态阅读优先重排**（`snapshot.configured == true`）：
      1. 电量概览与预测卡片（卡片标题行右侧提供「立即刷新」图标按钮，避免下滑找按钮）；
      2. 近 7 日用电柱状图与逐日明细；
      3. 月度用电统计（点击展开逐日明细 Sheet）；
-     4. 下沉的「配置与预警」分组区域：自动刷新策略、目标宿舍与自动重绑、低电量预警、企业微信账号接入/重新绑定、清除宿舍电量配置。
+     4. 「配置与预警」分组包含自动刷新策略、目标宿舍与自动重绑、低电量预警、企业微信账号接入和清除配置。
   2. **未绑定状态降低接入成本**（`snapshot.configured == false`）：
      - 保持「企业微信账号接入」置顶；
      - 点击「从剪贴板粘贴」后，使用 Compose 的 `LocalClipboardManager` 将纯文本填入链接输入框。链接通过 `parseWanxiaoLink` 校验后清除旧错误并突出主按钮。
@@ -68,31 +58,23 @@
 ### 3.2 成绩页筛选自动展开、学位课口径统一与快捷搜索
 
 - **涉及文件**：`android/app/src/main/kotlin/icu/gxb/xzhmu_toolkit/AcademicScreens.kt`
-- **现状问题**：
-  1. 学期卡片默认仅展开最新一个学期（`expanded[semester] ?: (semester == records.keys.first())`），搜索或点击「不及格」筛选时，更早学期的命中课程仍被折叠；
-  2. 开启「仅看学位课」后，学期卡片表头仍读取 `realSemesters[semester]`（全量课程），导致卡片头部 GPA、学分与内部过滤出的课程列表口径不一致；
-  3. 窄屏下搜索框排在 GPA Hero、目标预测、概览、趋势图、分布图之后，查刚出的一门新成绩滚动距离过长；「查看已隐藏」按钮即使无隐藏记录也长期占用位置。
 - **改进设计**：
   1. **筛选命中自动展开**：
-     - 当 `matchingTerm.isNotEmpty() || failingOnly` 时，默认展开所有命中学期（可用独立的临时折叠集合记录用户在筛选期间手动收起的学期，清空筛选后恢复常规的 `expanded` 状态）。
+     - 当 `matchingTerm.isNotEmpty() || failingOnly` 时，默认展开所有命中学期。`searchExpanded` 记录当前筛选条件下的手动折叠状态，清空筛选后恢复 `regularExpanded`。
   2. **统一「仅看学位课」学期表头口径**：
      - 学期卡片表头改为读取 `val totals = semesters[semester]`（随 `degreeOnly` 动态变化）；
      - 当 `degreeOnly == true` 时，表头胶囊文案明确标注为 `学位 GPA ${display(totals?.gpa)}`；全量模式维持 `GPA ${display(totals?.gpa)}`；
      - 筛选时副标题维持「筛选命中 X 门」，非筛选时使用 `totals?.count`。
-  3. **快捷直达搜索与噪音收敛**：
+  3. **快捷搜索与隐藏记录入口**
      - `AcademicScreen` 顶栏 `actions` 增加「搜索课程」图标按钮（`Icons.Rounded.Search`），点击后通过共享 `LazyListState` 滚动至 `filters` 项并借助 `FocusRequester` 自动聚焦输入框；
      - `查看已隐藏` 按钮仅在 `val hiddenCount = data.recordOverrides.patches.count { it.deleted }` 大于 0 时展示，文案显示 `已隐藏 ($hiddenCount)`。
 
 ### 3.3 课表 5 天视图周末安排提醒与开学日期引导
 
 - **涉及文件**：`android/app/src/main/kotlin/icu/gxb/xzhmu_toolkit/TimetableScreen.kt`
-- **现状问题**：
-  1. 处于 5 天视图时，周六/周日的课次和考试会被直接隐藏，遇到调休补课、周末见习或周末考试时容易漏看；
-  2. `TermSettingsDialog` 的 `DatePicker` 仅允许选择周一，但未给出文案说明，也缺乏快捷选项，用户点击 9 月 1 日（非周一）无效时容易误以为卡死；
-  3. 假期或尚未开学时，`WeekTitle` 不容易直接区分当前周与学期外状态。
 - **改进设计**：
   1. **5 天视图周末安排提醒**：
-     - 抽取纯函数计算当前展示周（`week`）周六与周日（`day in 6..7`）的课次数与考试数：`weekendClassCount` 与 `weekendExamCount`（便于单元测试）；
+     - `hiddenWeekendEvents` 计算当前展示周周六和周日的课次数与考试数。5 天视图有周末安排时返回 `WeekendEvents`，其余情况返回 `null`。
      - 当 `days == 5` 且两者之和 > 0 时：
        - 顶栏 `5天` 切换胶囊上叠加状态提示点（含考试时用 `Meaning.Warning` 强调色，仅含课程时用 `primary`），并更新 `contentDescription` 包含周末安排数量；
        - 在周课表网格顶部展示一条紧凑可点击的轻提示条（如 `本周周末有 1 场考试、2 次课 · 切换 7 天视图`），点击直接调用 `model.setting(showTimetableWeekendsFlag, true)`。
@@ -114,20 +96,19 @@
 ### 4.1 教务更新细化已读、详情直达与历史回看
 
 - **涉及文件**：`ToolkitStore.kt`、`HomeScreens.kt`、`HomeUpdates.kt`、`SyncStatusUi.kt`
-- **现状问题**：当前仅首页卡片上的「我知道了」可一次性标为已读（与 `README.md` 描述的“打开详情后自动标为已读”存在偏差）；单条更新弹窗无法跳转到对应业务页，也无法单独标为已读；一旦误点「我知道了」，已保存在 `academic_changes` 表中的变更记录再无界面入口可查。
 - **改进设计**：
-  1. **只读历史查询（零 Schema 变动）**：
+  1. **历史记录查询**
      - 在 `ToolkitDao` 中增加 `recentChanges(limit: Int)`，执行 `SELECT * FROM academic_changes ORDER BY capturedAt DESC, id ASC LIMIT :limit`。同一时间的记录按 `id` 升序排列。
      - `ToolkitStore.recentChanges(limit: Int = 100)` 将条数上限传给 DAO，返回保留 `isRead` 的 `List<StoredChange>`。历史更新页面默认查询最近 100 条记录，再在这 100 条记录内按模块筛选。
   2. **详情弹窗操作闭环**：
      - `HomeDetail.Update` 底部增加操作区：
        - 主按钮「前往查看」：按 `change.kind` 路由：
-         - `CaptureKind.Timetable` 打开 `Destination.Timetable`。若对应学期存在，先设置 `model.selectedTerm = change.term`，再用 `change.afterSession?.week ?: change.beforeSession?.week` 确定目标周。新增和调整的课次定位到变更后的周次，取消的课次定位到原周次。两项周次均为空时保留当前周。
+         - `CaptureKind.Timetable` 通过 `model.selectTimetableWeek` 指定学期和周次，再打开 `Destination.Timetable`。目标周取 `change.afterSession?.week ?: change.beforeSession?.week`。新增和调整的课次定位到变更后的周次，取消的课次定位到原周次。两项周次均为空时保留当前周。
          - `CaptureKind.Exams`：打开 `Destination.Exams`；
          - `CaptureKind.Grades` / `CaptureKind.Plan`：打开 `Destination.Grades`；
        - 次按钮「标为已读」：仅在该条未读时显示，调用 `model.update({ markChangesRead(listOf(change.id)) })` 并关闭弹窗。
      - `HomeDetail.Updates`（「查看全部 X 项更新」弹窗）增加底部 `footer`，提供「全部标为已读」按钮（针对当前展示的未读 ID 列表）。
-     - `HomeDetail.Course` 与 `HomeDetail.Examination` 中附带的变更提示框（`SheetNoticeBox`）补充「标为已读」操作按钮（或提供开关/明确操作，避免用户未读完就误消；若维持点击详情自动标已读，则需在界面上给出轻量提示“已标为已读，可在同步面板查看历史”——**方案推荐在详情内显式「标为已读」+ 跳转按钮，同时同步更新 `README.md` 描述以保持一致**）。
+     - `HomeDetail.Course` 与 `HomeDetail.Examination` 中的变更提示框提供「标为已读」。打开详情或跳转页面时保留未读状态，用户确认后再更新对应记录。
   3. **历史教务更新回看入口**：
      - 在 `SyncStatusView`（同步状态弹窗与全屏同步进度页）增加「查看历史更新记录」入口；
      - 点击弹出底部弹窗 `HistoryUpdatesSheet`，按时间倒序展示最近 100 条教务变更，顶部提供模块筛选芯片（`全部 / 课表 / 考表 / 成绩 / 教学计划`），每行标注已读/未读胶囊与发生时间，点击仍可进入详情并直达对应页面。
@@ -142,10 +123,10 @@
      - 筛选芯片：`全部`、`进行中`（`daysUntilEnd(now) != null`）、`有见习`（`observership != null`）、`已结课`（`daysUntilEnd(now) == null`）；
      - 排序切换芯片/按钮：`按结课倒计时`（进行中课程按 `daysUntilEnd` 升序排列，已结课沉底） / `按开课时间`（维持现有默认排序）。
   3. **点击跳转课表对应周**：
-     - `CourseProgressScreen` 接收 `onOpenWeek: (Int) -> Unit` 回调（由 `ToolkitApp` 设置 `model.selectedTerm = termId`、`model.selectedWeek = week` 并返回 `Timetable`）；
+     - `CourseProgressScreen` 接收 `onOpenWeek: (Int) -> Unit` 回调。`ToolkitApp` 通过 `model.selectTimetableWeek(termId, week)` 设置学期和周次，再返回课表。
      - 点击课程卡片即可跳转定位至该课程下一节课所在周（若已结课则定位至最后一节课所在周），并在卡片上提供清晰的 `contentDescription`（如 `定位至第 X 周课表`）。
 
-### 4.3 课表页发现性增强与历史快照检索
+### 4.3 课表工具菜单与历史快照检索
 
 - **涉及文件**：`TimetableScreen.kt`
 - **改进设计**：
@@ -157,7 +138,7 @@
        - 搜索输入框（按课程名、教师、地点过滤）；
        - 周次筛选芯片行（`全部周次` + 快照中包含的各周次，支持横向滚动）。
 
-### 4.4 目标预测原位修改 GPA 目标
+### 4.4 在成绩预测中修改 GPA 目标
 
 - **涉及文件**：`SettingsScreens.kt`、`TargetScreen.kt`
 - **改进设计**：
@@ -258,7 +239,8 @@
 | `TimetableLayoutTest.kt` | 抽取并测试周六/周日课程与考试计数纯函数（含 5 天/7 天、跨周边界、无周末安排） |
 | `CourseProgressTest.kt` | `CourseSchedule.nextSessionWeek(now)` 与 `lastSessionWeek` 计算；筛选（进行中/有见习/已结课）与结课倒计时排序 |
 | `AcademicTest.kt` | 学位课学期聚合口径与筛选命中自动展开状态推导 |
-| `HomeAgendaTest.kt` | 如有涉及首页异常横幅显示优先级，补充对应纯函数断言 |
+| `HomeAgendaTest.kt` | 登录过期和同步异常的提示条件，刷新指示器对应的任务状态 |
+| `CaptureWaitTest.kt` | 累计网络等待时间，排除用户操作时间，阻止过期请求、后台任务和最后一项触发跳过 |
 | `StartupSyncSchedulerTest.kt` | 手动刷新在自动同步和会话保活均关闭、自动同步间隔未到时仍可执行。覆盖会话过期、离线、仅限 Wi-Fi 和采集任务互斥条件 |
 
 ### 7.2 Android 仪器化测试
@@ -298,4 +280,4 @@ cd android
 ### 7.5 提交与发版规范
 
 - 遵循 Conventional Commits 1.0.0，按独立能力拆分提交（例如：`feat(dorm): 重排宿舍电量页并支持剪贴板一键粘贴`、`fix(grades): 修复筛选折叠与学位课学期表头口径`、`feat(timetable): 增加 5 天视图周末安排提醒与开学日期预设` 等）；
-- 完成阶段功能与修复提交后，单独创建 `chore(release): 2.4.0` 提交更新 `android/version.properties` 与 `CHANGELOG.md`，并打对应 `v2.4.0` 标签触发 GitHub Actions 发布。
+- 在单独的 `chore(release): 2.4.0` 提交中更新 `android/version.properties` 与 `CHANGELOG.md`，并在该提交上创建 `v2.4.0` 标签。推送标签后，GitHub Actions 发布签名安装包及校验文件。

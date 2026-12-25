@@ -2,7 +2,7 @@
 
 **What to build:** 为 Android 端增加长按应用图标直达「课表 / 考表 / 宿舍电量」的静态 App Shortcuts，以及原生 `AppWidgetProvider` + `RemoteViews` 桌面微件（展示今日/明日课程、48 小时内临近考试与宿舍剩余电量/可用天数）。
 
-**Blocked by:** None — 可独立评估排期（建议与 `v2.4.0` 合并或作为 `v2.5.0` 单独迭代）。
+**Blocked by:** None
 
 **Status:** needs-triage
 
