@@ -27,6 +27,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -163,6 +164,14 @@ class AcademicScreenTest {
                 scrollToControl(preset).performClick().assertIsSelected()
                 compose.onNodeWithText("预计最终 GPA").assertIsDisplayed()
                 captureReviewScreen("v3-grades-prediction")
+                scroll("成绩内容", "修改目标")
+                compose.onNodeWithText("修改目标").performClick()
+                compose.onNodeWithText("总 GPA 目标").performScrollTo().performTextReplacement("4")
+                compose.onNodeWithText("保存").performClick()
+                waitFor("需要冲刺")
+                compose.onNodeWithContentDescription("收起目标预测").assertIsDisplayed()
+                assertEquals(4.0, runBlocking { store.load().goals.getValue(Goal.TotalTarget) }, 0.001)
+                scrollToControl(preset).assertIsSelected()
                 scroll("成绩内容", "待修培养方案")
                 compose.onNodeWithText("待修培养方案").performClick()
                 scroll("成绩内容", "医学统计学")

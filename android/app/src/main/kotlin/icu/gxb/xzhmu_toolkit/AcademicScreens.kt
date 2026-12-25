@@ -101,6 +101,7 @@ private fun GradesScreen(
     var sortByScore by rememberSaveable { mutableStateOf(false) }
     val regularExpanded = rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     var plansExpanded by rememberSaveable { mutableStateOf(false) }
+    var editGoals by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(stateSaver = gradeEntrySaver) { mutableStateOf<GradeListEntry?>(null) }
     var correcting by rememberSaveable { mutableStateOf(false) }
     var hiding by rememberSaveable { mutableStateOf(false) }
@@ -166,12 +167,12 @@ private fun GradesScreen(
                     item(key = "gpa-hero") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Column(Modifier.weight(1f)) { GpaHero(data, stats, degreeOnly, changeScope) }
-                            Column(Modifier.weight(1f)) { PlanGoalSummary(data, stats, degreeOnly, open) }
+                            Column(Modifier.weight(1f)) { PlanGoalSummary(data, stats, degreeOnly, open) { editGoals = true } }
                         }
                     }
                 } else {
                     item(key = "gpa-hero") { GpaHero(data, stats, degreeOnly, changeScope) }
-                    item(key = "plan-goal") { PlanGoalSummary(data, stats, degreeOnly, open) }
+                    item(key = "plan-goal") { PlanGoalSummary(data, stats, degreeOnly, open) { editGoals = true } }
                 }
             }
             if (data.stats != null) {
@@ -288,6 +289,7 @@ private fun GradesScreen(
             if (stats.exempt.isNotEmpty()) item { GradeWarnings("免修课程", stats.exempt, Meaning.Info, Icons.Rounded.Info) }
         }
     }
+    if (editGoals) GpaGoalsEditorSheet(data, model) { editGoals = false }
     selected?.let { (record, superseded) ->
         val raw = data.rawGrades.firstOrNull { it.recordKey == record.recordKey }
         val patch = data.recordOverrides.patches.firstOrNull { it.key == record.recordKey }

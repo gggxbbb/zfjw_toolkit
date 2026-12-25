@@ -171,23 +171,25 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
             },
         )
     }
-    if (editGoals) {
-        val initial = Goal.entries.map { display(data.goals.getValue(it)) }
-        var values by rememberSaveable { mutableStateOf(ArrayList(initial)) }
-        var error by rememberSaveable { mutableStateOf<String?>(null) }
-        EditorSheet("编辑 GPA 设置", { editGoals = false }, error, onSave = {
-            val parsed = values.map { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() && v > 0 } }
-            val invalid = values.indices.firstOrNull { values[it].isNotBlank() && parsed[it] == null }
-            if (invalid != null) {
-                error = "${Goal.entries[invalid].label}须为正数，留空可使用默认值"
-            } else {
-                model.update({ saveGoals(Goal.entries.zip(parsed).toMap()) }) { editGoals = false }
-            }
-        }) {
-            Goal.entries.forEachIndexed { index, goal ->
-                InputField(goal.label, values[index], { value -> values = ArrayList(values).apply { set(index, value) } },
-                    KeyboardType.Decimal)
-            }
+    if (editGoals) GpaGoalsEditorSheet(data, model) { editGoals = false }
+}
+
+@Composable
+internal fun GpaGoalsEditorSheet(data: ToolkitData, model: ToolkitModel, dismiss: () -> Unit) {
+    var values by rememberSaveable { mutableStateOf(Goal.entries.mapTo(ArrayList()) { display(data.goals.getValue(it)) }) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    EditorSheet("编辑 GPA 设置", dismiss, error, onSave = {
+        val parsed = values.map { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() && v > 0 } }
+        val invalid = values.indices.firstOrNull { values[it].isNotBlank() && parsed[it] == null }
+        if (invalid != null) {
+            error = "${Goal.entries[invalid].label}须为正数，留空可使用默认值"
+        } else {
+            model.update({ saveGoals(Goal.entries.zip(parsed).toMap()) }, dismiss)
+        }
+    }) {
+        Goal.entries.forEachIndexed { index, goal ->
+            InputField(goal.label, values[index], { value -> values = ArrayList(values).apply { set(index, value) } },
+                KeyboardType.Decimal)
         }
     }
 }

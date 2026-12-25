@@ -40,7 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun PlanGoalSummary(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, open: (Destination) -> Unit) {
+internal fun PlanGoalSummary(
+    data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, open: (Destination) -> Unit, editGoals: () -> Unit,
+) {
     val plan = data.plan
     HomeCardSurface {
         HomeSummaryCardHeader(
@@ -88,13 +90,13 @@ internal fun PlanGoalSummary(data: ToolkitData, stats: GradeStats, degreeOnly: B
             )
             val target = data.goals.getValue(if (degreeOnly) Goal.DegreeTarget else Goal.TotalTarget)
             val analysis = remember(stats, plan, target, degreeOnly) { analyzeTarget(stats, plan, target, degreeOnly) }
-            GoalPrediction(analysis, target, degreeOnly)
+            GoalPrediction(analysis, target, degreeOnly, editGoals)
         }
     }
 }
 
 @Composable
-private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly: Boolean) {
+private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly: Boolean, editGoals: () -> Unit) {
     var expanded by rememberSaveable(degreeOnly) { mutableStateOf(false) }
     var prediction by rememberSaveable(degreeOnly) { mutableFloatStateOf(3f) }
     val need = analysis.required
@@ -134,7 +136,11 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
                 Text("培养方案缺少学位课标记", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            DetailValue("目标 GPA", display(target))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                Text("目标 GPA  ${display(target)}", style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = editGoals, enabled = !LocalBusy.current) { Text("修改目标") }
+            }
             if (analysis.remaining > 0) {
                 DetailValue("假设剩余课程平均 GPA", display(prediction.toDouble(), 1))
                 ScoreSlider("假设剩余课程平均 GPA", prediction, 5f, listOf(2.5f, 3f, 3.5f, 4f), 1) { prediction = it }
