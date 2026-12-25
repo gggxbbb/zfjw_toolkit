@@ -219,7 +219,7 @@ private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel) {
             model.setting(keepSessionAliveFlag, it)
         }
         SyncSettingSwitch("仅在 Wi-Fi 下后台联网", Icons.Rounded.Wifi,
-            "限制静默同步和会话刷新使用 Wi-Fi", preferences.wifiOnly, enabled, divider = true) {
+            "适用于自动同步、刷新登录状态和下拉更新教务数据", preferences.wifiOnly, enabled, divider = true) {
             model.setting(backgroundSyncWifiOnlyFlag, it)
         }
     }
