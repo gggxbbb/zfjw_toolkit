@@ -203,6 +203,8 @@ private fun ChangeActions(change: AcademicChange, model: ToolkitModel, close: ()
                     if (model.data?.terms?.any { it.id == change.term } == true) {
                         val week = change.afterSession?.week ?: change.beforeSession?.week ?: model.selectedWeek
                         model.selectTimetableWeek(change.term, week)
+                    } else {
+                        model.selectTimetableWeek(model.selectedTerm, model.selectedWeek)
                     }
                     Destination.Timetable
                 }

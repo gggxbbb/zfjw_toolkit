@@ -226,6 +226,68 @@ class HomeUpdatesTest {
         }
     }
 
+    private fun openHistory() {
+        compose.onNodeWithContentDescription("查看教务数据同步").performClick()
+        compose.onNodeWithText("查看历史更新记录").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("历史教务更新")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun opensEveryModuleFromHistoryAndPreservesUnreadChanges() {
+        val database = ToolkitDatabase.open(compose.activity)
+        try {
+            val store = ToolkitStore(database)
+            val backup = runBlocking { store.exportBackup() }
+            try {
+                val date = LocalDate.now(campusZone).plusDays(1)
+                val term = TimetableCapture("history-links", "秋季学期", listOf(ClassSession("内科学", 1, 1, 1, 2)))
+                val added = ClassSession("组织学", 5, 3, 5, 6)
+                val exam = Exam("EX01", "临床考核", "$date (08:00-09:30)", "一教", "主校区", "期末", "", "")
+                val grade = CourseRecord(kch = "MED02", kcmc = "医学英语", cj = "75", xf = "2")
+                val course = PlannedCourse("MED03", "医学统计学", 4.0, "2025", "1", "是")
+                val plan = TeachingPlan("临床医学", 8.0, listOf(course))
+                val exams = ExamCapture(term.term, term.label, listOf(exam))
+                val at = Instant.now().epochSecond
+                val unread = runBlocking {
+                    store.applyOnlineCapture(CaptureBatch(listOf(grade), plan = plan, timetable = term, exams = exams), at)
+                    store.configurePendingTerm(term.term, date.with(java.time.DayOfWeek.MONDAY), 8)
+                    database.dao().clearChanges()
+                    store.applyOnlineCapture(CaptureBatch(
+                        grades = listOf(grade.copy(cj = "85")),
+                        plan = plan.copy(courses = listOf(course.copy(credits = 3.0))),
+                        timetable = term.copy(sessions = term.sessions + added),
+                        exams = exams.copy(exams = listOf(exam.copy(venue = "三教"))),
+                    ), at + 1)
+                    store.load().unreadChanges
+                }
+                assertEquals(4, unread.size)
+                val model = compose.runOnIdle { ViewModelProvider(compose.activity)[ToolkitModel::class.java].also { it.refresh() } }
+                compose.waitUntil(5_000) { compose.runOnIdle { model.data?.unreadChanges?.size == 4 } }
+                fun navigate(kind: CaptureKind, name: String, tag: String) {
+                    openHistory()
+                    compose.onNode(hasText(kind.label) and hasAnyAncestor(hasTestTag("历史更新筛选"))).performClick()
+                    compose.onNode(hasText(name) and hasText("未读") and hasAnyAncestor(hasTestTag("历史教务更新"))).performClick()
+                    compose.onNodeWithText("前往查看").performClick()
+                    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag(tag).assertIsDisplayed()
+                    compose.onNodeWithTag("历史教务更新").assertDoesNotExist()
+                }
+                navigate(CaptureKind.Timetable, added.name, "第 5 周课表")
+                compose.onNodeWithContentDescription("选择教学周，当前第 5 周").assertIsDisplayed()
+                navigate(CaptureKind.Exams, exam.name, "考表内容")
+                compose.onNodeWithContentDescription("返回").performClick()
+                navigate(CaptureKind.Grades, grade.name, "成绩内容")
+                compose.onNodeWithContentDescription("首页").performClick()
+                navigate(CaptureKind.Plan, course.name, "成绩内容")
+                assertEquals(unread.map(AcademicChange::id), runBlocking { store.load().unreadChanges.map(AcademicChange::id) })
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun marksDisplayedUpdatesAndOpensChangedAndCancelledWeeksFromHistory() {
         val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
@@ -254,13 +316,9 @@ class HomeUpdatesTest {
                 fun unread() = runBlocking { store.load().unreadChanges }
                 fun allUpdates(count: Int) {
                     val label = "查看全部 $count 项更新"
-                    compose.onNodeWithTag("首页内容").performScrollToNode(hasText(label))
-                    compose.onNodeWithText(label).performClick()
-                }
-                fun openHistory() {
-                    compose.onNodeWithContentDescription("查看教务数据同步").performClick()
-                    compose.onNodeWithText("查看历史更新记录").performScrollTo().performClick()
-                    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("历史教务更新")).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag("首页内容").performScrollToKey(HomeCard.Updates.name)
+                    compose.onNodeWithText(label).assertIsDisplayed().performClick()
+                    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("全部教务更新")).fetchSemanticsNodes().isNotEmpty() }
                 }
                 fun checkWeek(week: Int) {
                     compose.onNodeWithText("前往查看").performClick()
