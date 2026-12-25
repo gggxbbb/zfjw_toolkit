@@ -31,7 +31,7 @@
   - 教务数据通过独立入口 `ToolkitModel.refreshAcademicNow()` 手动刷新，复用现有同步与保存逻辑。仅自动任务受 `autoOnLaunch`、`keepSessionAlive` 和自动同步间隔约束。
   - 手动刷新要求教务会话可用、网络已连接且符合 `wifiOnly` 设置。前台采集或后台同步期间禁止重复启动教务任务。宿舍电量和教务数据分别判断刷新条件。
   - 两项均无可执行任务且没有刷新正在进行时，打开同步状态面板，提示用户登录或检查网络。刷新指示器随实际任务结束而关闭。
-- `Components.kt` 的 `SheetInfoRow` 新增可选参数 `copyable: Boolean = false`（使用跨平台 `LocalClipboardManager`，点击复制并弹 Snackbar `已复制$label`）。
+- `Components.kt` 的 `SheetInfoRow` 新增可选参数 `copyable: Boolean = false`。点击可复制的行时，使用 `LocalClipboardManager` 复制字段值，并通过 Snackbar 提示 `已复制$label`。
 - 为上课地点、任课教师、考试时间、考试地点与课程代码启用 `copyable = true`。
 
 ## 验收清单
@@ -40,7 +40,7 @@
 - [ ] 登录过期或部分同步失败时，顶栏同步按钮有明确角标，首页展示可关闭的提示条并可直达处理页。
 - [ ] 关闭自动同步和会话保活，或自动同步间隔未到时，下拉仍能刷新教务数据。验证仅限 Wi-Fi、离线、会话过期和已有采集任务时的处理。刷新指示器反映实际任务状态，下拉手势与列表滚动互不干扰。
 - [ ] 课次、考试、成绩详情中的关键信息支持一键复制到剪贴板并给出 Snackbar 反馈。
-- [ ] `SyncStatusUiTest`、`HomeAndTimetableTest` 等测试及 `.\android\gradlew.bat -p desktop test` 通过。
+- [ ] `SyncStatusUiTest`、`HomeAndTimetableTest` 等测试通过。
 - [ ] 窄屏、宽屏、明暗主题真机/模拟器检查通过。
 
 ## Comments

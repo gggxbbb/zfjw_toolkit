@@ -39,6 +39,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,7 +81,7 @@ class SyncStatusUiTest {
     @Test
     fun pullsToRefreshWithoutCredentialsAndResetsDismissedNotices() = withElectricityPrefs {
         withStore { _, model ->
-            assertFalse("下拉登录提示测试需要未登录的设备", SyncEnvironment.read(compose.activity).hasCookie)
+            assumeFalse("下拉登录提示测试需要未登录的设备", SyncEnvironment.read(compose.activity).hasCookie)
             fun pull() {
                 compose.onNodeWithTag("首页内容").performTouchInput {
                     swipeDown(startY = height * 0.08f, endY = height * 0.82f, durationMillis = 480)

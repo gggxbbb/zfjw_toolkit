@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock.elapsedRealtime
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -123,16 +125,16 @@ internal class CampusCapture(
     fun reload() {
         val web = active ?: return
         if (!interactive) return
-        if (stage == BrowserStage.Fetching && Uri.parse(web.url.orEmpty()).path == current?.path) {
+        if (stage == BrowserStage.Fetching && web.url.orEmpty().toUri().path == current?.path) {
             injected = false
-            modules.fetch(elapsedMillis())
+            modules.fetch(elapsedRealtime())
             busy("正在同步${checkNotNull(current).label}…")
         }
         web.reload()
     }
 
     fun skipCurrent(request: ModuleWait? = modules.skipCandidate) {
-        if (request == null || !modules.canSkip(request, elapsedMillis())) return
+        if (request == null || !modules.canSkip(request, elapsedRealtime())) return
         active?.stopLoading()
         skip("已手动跳过")
     }
@@ -196,7 +198,7 @@ internal class CampusCapture(
             BrowserStage.Fetching -> skip("等待学校返回${current?.label.orEmpty()}超时")
             BrowserStage.Probing -> fail("教务系统会话检查超时")
             BrowserStage.Portal -> {
-                if (desktopPortal && Uri.parse(active?.url.orEmpty()).host == portalHost) {
+                if (desktopPortal && active?.url.orEmpty().toUri().host == portalHost) {
                     offerPortal()
                 } else {
                     fail("学校登录页面响应超时")
@@ -230,7 +232,7 @@ internal class CampusCapture(
             finish()
             return
         }
-        modules.fetch(elapsedMillis())
+        modules.fetch(elapsedRealtime())
         injected = false
         busy("正在同步${next.label}…")
         active?.loadUrl(next.url)
@@ -388,7 +390,7 @@ internal class CampusCapture(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                val uri = Uri.parse(url)
+                val uri = url.toUri()
                 if (view != active || stopAtAuthentication(uri)) return
                 canGoBack = view.canGoBack()
                 if (stage == BrowserStage.Portal && uri.host == authHost) {
@@ -405,7 +407,7 @@ internal class CampusCapture(
             override fun onPageFinished(view: WebView, url: String) {
                 if (view != active || url != view.url) return
                 canGoBack = view.canGoBack()
-                pageFinished(view, Uri.parse(url))
+                pageFinished(view, url.toUri())
             }
 
             private fun acceptsError(view: WebView, request: WebResourceRequest): Boolean {
@@ -526,7 +528,7 @@ internal class CampusCapture(
         }
         val target = current ?: return
         if (stage != BrowserStage.Fetching || origin.host != academicHost ||
-            Uri.parse(view.url.orEmpty()).path != target.path || !injected) return
+            view.url.orEmpty().toUri().path != target.path || !injected) return
         try {
             val reply = JSONObject(message)
             when (reply.text("status")) {
@@ -536,11 +538,11 @@ internal class CampusCapture(
                     } else {
                         status = reply.text("message")
                         interactive = true
-                        modules.awaitInput(elapsedMillis())
+                        modules.awaitInput(elapsedRealtime())
                     }
                 }
                 "progress" -> {
-                    modules.progressReceived(elapsedMillis())
+                    modules.progressReceived(elapsedRealtime())
                     busy("正在同步${target.label}…")
                 }
                 "error" -> skip(if ("超时" in reply.text("message")) "等待学校返回${target.label}超时" else "学校暂未返回完整数据")
@@ -763,10 +765,10 @@ internal fun SyncProgress(controller: CampusCapture, message: String = controlle
     var ready by remember(candidate) { mutableStateOf(false) }
     LaunchedEffect(candidate) {
         if (candidate == null) return@LaunchedEffect
-        var remaining = candidate.remainingMillis(elapsedMillis())
+        var remaining = candidate.remainingMillis(elapsedRealtime())
         while (remaining > 0L) {
             delay(remaining)
-            remaining = candidate.remainingMillis(elapsedMillis())
+            remaining = candidate.remainingMillis(elapsedRealtime())
         }
         ready = true
     }

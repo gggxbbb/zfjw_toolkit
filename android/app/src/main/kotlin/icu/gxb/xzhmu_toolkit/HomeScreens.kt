@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -182,7 +183,7 @@ internal fun HomeScreenContent(
     val updates = data.unreadChanges.sortedBy { it.kind != CaptureKind.Grades }
     var selection by remember { mutableStateOf<HomeDetail?>(null) }
     var configure by rememberSaveable { mutableStateOf<String?>(null) }
-    val openLink = rememberProjectLinkOpener(model)
+    val context = LocalContext.current
     val (_, dormSnapshot) = rememberElectricitySnapshot()
     val (updateStore, updateSnapshot) = rememberReleaseUpdateSnapshot()
     val visibleUpdate = updateSnapshot.visibleUpdate
@@ -257,7 +258,7 @@ internal fun HomeScreenContent(
                             HomeCard.AppUpdate -> visibleUpdate?.let { update ->
                                 HomeAppUpdateCard(
                                     update = update,
-                                    onOpen = { openLink(update.url) },
+                                    onOpen = { openProjectLink(context, model, update.url) },
                                     onDismiss = { updateStore.dismiss(update.tag) },
                                 )
                             }

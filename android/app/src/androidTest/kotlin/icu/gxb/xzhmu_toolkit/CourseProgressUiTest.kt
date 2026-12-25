@@ -39,7 +39,7 @@ class CourseProgressUiTest {
             try {
                 val monday = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                 val stamp = Instant.now().epochSecond
-                val termId = "course-progress-test"
+                val termId = "course-progress-test/3"
                 val lecture = ClassSession("内科学", 2, 1, 1, 2)
                 val observership = TeachingType.values.single { it.label == "见习" }
                 val sessions = listOf(lecture, lecture.copy(week = 5, teachingType = observership)) +

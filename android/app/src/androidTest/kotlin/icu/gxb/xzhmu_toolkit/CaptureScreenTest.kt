@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.os.SystemClock.elapsedRealtime
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,17 +44,17 @@ class CaptureScreenTest {
         val controller = CampusCapture(compose.activity, kinds, null)
         val modules = controller.modules
         val label = "响应较慢？跳过此项继续"
-        compose.runOnIdle { modules.fetch(elapsedMillis()) }
+        compose.runOnIdle { modules.fetch(elapsedRealtime()) }
         val initial = checkNotNull(modules.skipCandidate)
         showCapture(controller)
         compose.onNodeWithText(label).assertDoesNotExist()
         compose.runOnIdle {
             controller.skipCurrent(initial)
-            modules.progressReceived(elapsedMillis())
+            modules.progressReceived(elapsedRealtime())
             assertSame(initial, modules.skipCandidate)
         }
         compose.waitUntil(15_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0L, initial.remainingMillis(elapsedMillis()))
+        assertEquals(0L, initial.remainingMillis(elapsedRealtime()))
         captureReviewScreen("capture-skip")
         compose.onNodeWithText(label).assertIsDisplayed().performClick()
         compose.runOnIdle {
@@ -65,11 +66,11 @@ class CaptureScreenTest {
             assertEquals(CaptureKind.Plan, modules.current)
         }
         compose.onNodeWithText(label).assertDoesNotExist()
-        compose.runOnIdle { modules.fetch(elapsedMillis() - 10_000L) }
+        compose.runOnIdle { modules.fetch(elapsedRealtime() - 10_000L) }
         compose.onNodeWithText(label).performClick()
         compose.runOnIdle {
             assertEquals(CaptureKind.Exams, modules.current)
-            modules.fetch(elapsedMillis() - 10_000L)
+            modules.fetch(elapsedRealtime() - 10_000L)
         }
         compose.onNodeWithText(label).assertDoesNotExist()
         compose.runOnIdle { controller.close() }
@@ -78,7 +79,7 @@ class CaptureScreenTest {
     @Test
     fun singleModuleTimeoutOffersNetworkTroubleshootingWithoutSkip() {
         val controller = CampusCapture(compose.activity, listOf(CaptureKind.Exams), null)
-        compose.runOnIdle { controller.modules.fetch(elapsedMillis() - 10_000L) }
+        compose.runOnIdle { controller.modules.fetch(elapsedRealtime() - 10_000L) }
         showCapture(controller)
         compose.onNodeWithText("响应较慢？跳过此项继续").assertDoesNotExist()
         compose.runOnIdle { controller.timedOut() }

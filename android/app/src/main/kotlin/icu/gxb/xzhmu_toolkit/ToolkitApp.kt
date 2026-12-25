@@ -1,5 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,15 +59,12 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.savedstate.read
-import java.net.URLEncoder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import java.time.LocalDate
-
-private fun encodeRoute(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 internal enum class Destination(val title: String, val icon: ImageVector? = null, val selectedIcon: ImageVector? = null) {
     Home("首页", Icons.Outlined.Home, Icons.Rounded.Home),
@@ -197,7 +196,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                                 renderRoot {
                                     key(model.timetableRequest) {
                                         TimetableScreen(it, model, open) { termId ->
-                                            nav.navigate("${Destination.CourseProgress.name}/${encodeRoute(termId)}") {
+                                            nav.navigate("${Destination.CourseProgress.name}/${Uri.encode(termId)}") {
                                                 launchSingleTop = true
                                             }
                                         }
@@ -250,7 +249,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                         }
                     }
                 }
-                ToolkitBackHandler(enabled = model.busy) {}
+                BackHandler(enabled = model.busy) {}
                 if (syncSheet) SyncStatusView(model, fullScreen = false, dismiss = { syncSheet = false }) { destination ->
                     syncSheet = false
                     open(destination)

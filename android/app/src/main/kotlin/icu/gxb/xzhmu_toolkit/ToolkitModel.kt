@@ -1,9 +1,13 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.app.Application
+import android.os.SystemClock.elapsedRealtime
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
-internal class ToolkitModel(private val application: ToolkitApplication) : PlatformViewModel(application) {
+internal class ToolkitModel(private val application: Application) : AndroidViewModel(application) {
     private val database = ToolkitDatabase.open(application)
     val systemCalendar = SystemCalendar(application)
     suspend fun enableCalendar() = systemCalendar.enable(database)
@@ -73,7 +77,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
 
     private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
         val settings = data?.syncPreferences ?: return StartupSyncDecision.NothingDue
-        return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, elapsedMillis()).also {
+        return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, elapsedRealtime()).also {
             when (it) {
                 StartupSyncDecision.NoCookie -> requireSignIn()
                 StartupSyncDecision.Offline -> showNetworkIssue(environment.connected)
@@ -105,11 +109,11 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
     private suspend fun readSyncEnvironment(settings: SyncPreferences): SyncEnvironment? {
         val previous = backgroundSync
         return try {
-            withContext(Dispatchers.IO) { SyncEnvironment.read(application, settings.wifiOnly) }
+            withContext(Dispatchers.IO) { SyncEnvironment.read(application) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            logWarning("Toolkit", "检查教务登录和网络状态失败", error)
+            Log.w("Toolkit", "检查教务登录和网络状态失败", error)
             if (canStartBackgroundSync() && backgroundSync === previous && data?.syncPreferences == settings) {
                 recordCaptureFailure(listOf("无法检查登录和网络状态，请重新打开应用后重试"))
             }
@@ -195,7 +199,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                logWarning("Toolkit", "静默同步失败", error)
+                Log.w("Toolkit", "静默同步失败", error)
                 backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = (unresolved + "静默同步失败，请重试").distinct())
             } finally {
                 if (headless === runner) headless = null
@@ -210,7 +214,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
             policy = history.autoRefreshPolicy,
             lastReadingTime = history.snapshot().latest?.time ?: 0L,
             nowMillis = System.currentTimeMillis(),
-            elapsedMillis = elapsedMillis(),
+            elapsedMillis = elapsedRealtime(),
             inFlight = dormRefreshing,
         )
         if (shouldRun) refreshDormElectricityNow()
@@ -236,7 +240,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
             lastSuccessAt = store.lastCheckedAt,
             lastAttemptAt = store.lastAttemptAt,
             nowMillis = System.currentTimeMillis(),
-            elapsedMillis = elapsedMillis(),
+            elapsedMillis = elapsedRealtime(),
             inFlight = releaseUpdateInFlight,
         )
         if (!shouldRun) return
@@ -247,7 +251,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                logWarning("Toolkit", "自动检查更新失败", error)
+                Log.w("Toolkit", "自动检查更新失败", error)
             } finally {
                 releaseUpdateInFlight = false
             }
@@ -328,7 +332,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        logWarning("SystemCalendar", "系统日历同步失败", error)
+                        Log.w("SystemCalendar", "系统日历同步失败", error)
                         message("系统日历同步失败：${error.localizedMessage}")
                     }
                 }
@@ -366,7 +370,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                logWarning("Toolkit", "操作失败", error)
+                Log.w("Toolkit", "操作失败", error)
                 onFailure(error.message ?: "操作失败，请重试")
             } finally {
                 busy = false

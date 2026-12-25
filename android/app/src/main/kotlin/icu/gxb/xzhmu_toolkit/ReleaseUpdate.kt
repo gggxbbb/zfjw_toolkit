@@ -1,9 +1,11 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.github.zafarkhaja.semver.Version
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParseException
@@ -66,8 +68,8 @@ internal class ReleaseUpdateScheduler {
     }
 }
 
-internal class ReleaseUpdateStore(context: StorageContext) {
-    val storage = context.preferences("release_update")
+internal class ReleaseUpdateStore(context: Context) {
+    val storage = context.getSharedPreferences("release_update", Context.MODE_PRIVATE)
     val autoCheckEnabled get() = storage.getBoolean("auto_check_enabled", true)
     val lastCheckedAt get() = storage.getLong("last_checked_at", 0L)
     val lastAttemptAt get() = storage.getLong("last_attempt_at", 0L)
@@ -108,7 +110,7 @@ internal class ReleaseUpdateStore(context: StorageContext) {
 
 @Composable
 internal fun rememberReleaseUpdateSnapshot(): Pair<ReleaseUpdateStore, ReleaseUpdateSnapshot> {
-    val context = LocalStorageContext.current
+    val context = LocalContext.current
     val store = remember(context) { ReleaseUpdateStore(context) }
     val revision = preferenceRevision(store.storage)
     val snapshot = remember(store, revision) { store.snapshot() }

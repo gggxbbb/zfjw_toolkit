@@ -2,7 +2,7 @@
 
 ## 1. 背景、设计原则与技术约束
 
-在完成 `ui-v3`（扁平 3-Tab 悬浮胶囊、去网格周课表、原位成绩工作台）、`silent-sync` 与 Windows 桌面端共享架构（基线版本 `2.3.0` / `versionCode=14`）之后，日常高频使用与异常路径上仍存在若干明确的体验摩擦：
+本规范以 Android 版 `2.3.0`（`versionCode=14`）为基准，覆盖首页、课表、成绩、宿舍电量和教务同步中的常用操作与异常处理。
 
 - 已绑定宿舍电表后，打开详情页需要下滑一整屏以上才能看到电量概览与近 7 日用电趋势；
 - 成绩页在搜索或筛选「不及格」时，早先学期的命中记录仍默认折叠；开启「仅看学位课」后，学期表头 GPA 与学分仍展示全量课程口径；
@@ -16,10 +16,9 @@
 1. **零数据结构与备份格式破坏**：
    - 复用现有 Room 数据库表，保持数据库结构和版本不变。在 `ToolkitDao` 中为历史更新页面增加限量查询，备份导出继续通过 `changes()` 读取全部记录。
    - 不修改 `xzhmu-toolkit-backup` JSON 备份结构，保持与已有备份双向兼容。
-2. **Android / Windows Desktop 共享编译边界**：
-   - `desktop/build.gradle.kts` 直接编译 `android/app/src/main/kotlin` 下除 `Android*.kt`、`MainActivity.kt`、`CalendarServices.kt`、`CalendarSettings.kt`、`SystemCalendar.kt`、`CaptureScreen.kt`、`HeadlessCapture.kt`、`GradeTrendChart.kt` 外的全部源码；
-   - 共享 UI 改动仅使用 Compose 跨平台 API（如 `LocalClipboardManager`、Material 3 `PullToRefreshBox`、`BadgedBox`），**禁止在共享文件中直接引入 `android.*`**；
-   - 仅 Android 具备的能力（静态 App Shortcuts、桌面微件 `AppWidgetProvider`）严格隔离在 `Android*.kt`、`MainActivity.kt`、`AndroidManifest.xml` 与 `android/app/src/main/res/` 下，不影响桌面端构建。
+2. **Android 工程与系统功能**
+   - 界面使用 Jetpack Compose 和 Material 3。下拉刷新使用 `PullToRefreshBox`，状态角标使用 `BadgedBox`。
+   - 系统日历、文件选择、剪贴板和 WebView 使用 Android 提供的接口。静态快捷方式和桌面微件的清单与资源放在 `android/app/src/main/` 下。
 3. **Material 3、无障碍与多形态适配**：
    - 颜色、排版与形状取自 `MaterialTheme` 与既有语义色（`Meaning`）；数值展示保持 `fontFeatureSettings = "tnum"`；
    - 所有新增交互控件（图标按钮、提示条、筛选芯片、复制行、跳过按钮）均提供清晰的 `contentDescription`；
@@ -31,9 +30,9 @@
 
 | 阶段 | 主题 | 对应工单 | 核心价值 | 影响范围 | 风险 |
 | --- | --- | --- | --- | --- | --- |
-| **Phase 1** | 高频路径重排与防错修复 | [`issues/01-high-frequency-ux-and-safety.md`](issues/01-high-frequency-ux-and-safety.md) | 解决查电费、查成绩、防漏周末课/考、设开学日期 4 类最直观摩擦 | 共享 UI 层 | 低 |
-| **Phase 2** | 教务更新闭环与跨页联动 | [`issues/02-updates-loop-and-cross-page-links.md`](issues/02-updates-loop-and-cross-page-links.md) | 打通更新已读/跳转/历史回看、课程进度筛选跳转、原位改目标、快照检索 | 共享 UI + Store 只读查询 | 低 |
-| **Phase 3** | 教务同步可控性与全局手感 | [`issues/03-capture-control-and-global-ergonomics.md`](issues/03-capture-control-and-global-ergonomics.md) | 解决同步卡住/验证码难刷、静默失效难感知，补齐下拉刷新与字段复制 | Android Capture + 共享 UI | 中 |
+| **Phase 1** | 高频路径重排与防错修复 | [`issues/01-high-frequency-ux-and-safety.md`](issues/01-high-frequency-ux-and-safety.md) | 查询电量和成绩，提醒周末安排，设置开学日期 | Android 界面 | 低 |
+| **Phase 2** | 教务更新闭环与跨页联动 | [`issues/02-updates-loop-and-cross-page-links.md`](issues/02-updates-loop-and-cross-page-links.md) | 查看和确认更新，定位课次，修改目标，检索快照 | Android 界面与 Room 查询 | 低 |
+| **Phase 3** | 教务同步可控性与全局手感 | [`issues/03-capture-control-and-global-ergonomics.md`](issues/03-capture-control-and-global-ergonomics.md) | 控制网页和同步进度，提示同步异常，下拉刷新，复制详情 | 教务采集与 Android 界面 | 中 |
 | **Phase 4** | Android 系统级入口 | [`issues/04-android-shortcuts-and-widget.md`](issues/04-android-shortcuts-and-widget.md) | 长按图标直达高频页（Shortcuts）+ 桌面微件（下节课/宿舍电量） | 仅 Android | 中 |
 
 ### 版本节奏建议
@@ -59,7 +58,7 @@
      4. 下沉的「配置与预警」分组区域：自动刷新策略、目标宿舍与自动重绑、低电量预警、企业微信账号接入/重新绑定、清除宿舍电量配置。
   2. **未绑定状态降低接入成本**（`snapshot.configured == false`）：
      - 保持「企业微信账号接入」置顶；
-     - 在链接输入框旁增加「从剪贴板粘贴」按钮（使用 Compose 跨平台 `LocalClipboardManager` 读取纯文本并填入输入框；若文本能通过 `parseWanxiaoLink` 基础校验则自动清除旧错误并突出主按钮）；
+     - 点击「从剪贴板粘贴」后，使用 Compose 的 `LocalClipboardManager` 将纯文本填入链接输入框。链接通过 `parseWanxiaoLink` 校验后清除旧错误并突出主按钮。
      - 若剪贴板为空或无文本，通过 Snackbar 给出明确提示（`剪贴板中没有可用链接`）；
      - 在卡片内增加可折叠的「如何获取链接？」指引：
        1. 打开企业微信进入宿舍水电查询页面；
@@ -250,7 +249,7 @@
 
 ---
 
-## 7. 测试、多端验证与发布规范
+## 7. 测试、设备验证与发布规范
 
 ### 7.1 单元测试与逻辑抽取
 
@@ -275,7 +274,7 @@
 | `CourseProgressUiTest.kt` | 状态筛选芯片、排序切换与点击卡片跳转课表对应周 |
 | `SyncStatusUiTest.kt` | `NeedsAuth` / `PartialOrFailed` 角标与首页异常提示条（含关闭与恢复重置）、下拉刷新期间的指示器及无可执行任务时的同步状态面板 |
 
-### 7.3 跨端构建与真机验证命令
+### 7.3 Android 构建与设备验证命令
 
 ```powershell
 # Android 单元测试、Debug APK 与仪器化测试包构建
@@ -284,10 +283,6 @@ cd android
 
 # 连接设备或启动模拟器后运行仪器化测试
 .\gradlew.bat :app:connectedDebugAndroidTest
-
-# 回到仓库根目录验证 Windows Desktop 共享源码编译与单测
-cd ..
-.\android\gradlew.bat -p desktop test
 ```
 
 ### 7.4 视觉与交互验收矩阵（按 `AGENTS.md`）

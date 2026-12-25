@@ -40,7 +40,7 @@
 - [ ] 课程进度页支持按状态筛选、按结课倒计时/开课时间排序，点击卡片可准确跳至课表对应周。
 - [ ] 课表顶栏「更多」可打开学期/设置/历史快照/考表工具面板；历史快照详情支持搜索与周次筛选。
 - [ ] 成绩页目标预测内可直接修改 GPA 目标并即时刷新所需/预计 GPA。
-- [ ] `CourseProgressTest`、`HomeUpdatesTest`、`CourseProgressUiTest` 等测试及 `desktop test` 通过。
+- [ ] `CourseProgressTest`、`HomeUpdatesTest`、`CourseProgressUiTest` 等测试通过。
 - [ ] 窄屏、宽屏、明暗主题真机/模拟器检查通过。
 
 ## Comments

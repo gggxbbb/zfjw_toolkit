@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.content.Context
 import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
@@ -9,10 +10,12 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -214,7 +217,10 @@ internal interface ToolkitDao {
 internal abstract class ToolkitDatabase : RoomDatabase() {
     abstract fun dao(): ToolkitDao
 
-    companion object
+    companion object {
+        fun open(context: Context): ToolkitDatabase =
+            Room.databaseBuilder(context.applicationContext, ToolkitDatabase::class.java, "xzhmu-toolkit.db").build()
+    }
 }
 
 internal data class ToolkitData(

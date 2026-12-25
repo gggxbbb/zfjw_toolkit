@@ -1,6 +1,10 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,7 +65,8 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
     var editGoals by rememberSaveable { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<ReleaseUpdate.Available?>(null) }
-    val context = LocalStorageContext.current
+    val context = LocalContext.current
+    val supportsDynamicColor = Build.VERSION.SDK_INT >= 31
     val busy = LocalBusy.current
     val scope = rememberCoroutineScope()
     val (_, dormSnapshot) = rememberElectricitySnapshot()
@@ -261,7 +268,7 @@ private fun AppBadge() {
     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            ToolkitAppIcon(Modifier.size(48.dp))
+            Image(painterResource(R.mipmap.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(48.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("徐医工具箱", style = MaterialTheme.typography.titleMedium)
@@ -277,24 +284,24 @@ private fun AppBadge() {
 }
 @Composable
 internal fun BackupScreen(data: ToolkitData, model: ToolkitModel, back: () -> Unit) {
-    val resolver = documentStorage()
+    val resolver = LocalContext.current.contentResolver
     val busy = LocalBusy.current
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
     var replace by remember { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     var csvTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val open = rememberDocumentOpen { uri ->
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.run({
             val text = resolver.readDocument(uri, 64 * 1024 * 1024)
             model.store.previewBackup(BackupDocument.parse(text))
         }) { preview = it }
     }
-    val saveBackup = rememberDocumentSave("application/json") { uri ->
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) model.run({
             resolver.writeDocument(uri, model.store.exportBackup().encode().toByteArray(Charsets.UTF_8))
         }) { model.message("完整备份已保存") }
     }
-    val saveCsv = rememberDocumentSave("text/csv") { uri ->
+    val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
             val target = csvTarget
             val current = data.grades

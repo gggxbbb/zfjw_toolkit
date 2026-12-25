@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -516,8 +518,8 @@ internal class WanxiaoClient(private val credentials: DormAccount) {
     }
 }
 
-internal class ElectricityHistory(context: StorageContext) {
-    val storage = context.preferences("dorm_electricity")
+internal class ElectricityHistory(context: Context) {
+    val storage = context.getSharedPreferences("dorm_electricity", Context.MODE_PRIVATE)
     val room get() = storage.getString("room", "").orEmpty()
     val meterType get() = storage.getString("meter_type", "").orEmpty()
     val threshold get() = storage.getString("threshold", defaultLowBalanceKwh.toString())!!.toDoubleOrNull() ?: defaultLowBalanceKwh
@@ -815,7 +817,7 @@ internal fun evaluateElectricityAlert(
 
 @Composable
 internal fun rememberElectricitySnapshot(): Pair<ElectricityHistory, DormElectricitySnapshot> {
-    val context = LocalStorageContext.current
+    val context = LocalContext.current
     val history = remember(context) { ElectricityHistory(context) }
     val revision = preferenceRevision(history.storage)
     val snapshot = remember(history, revision) { history.snapshot() }
