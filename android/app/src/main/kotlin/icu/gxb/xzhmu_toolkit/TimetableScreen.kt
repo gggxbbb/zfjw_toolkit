@@ -5,6 +5,7 @@ package icu.gxb.xzhmu_toolkit
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
@@ -37,7 +40,9 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -118,6 +123,8 @@ internal fun TimetableScreen(
     var pendingTermId by rememberSaveable { mutableStateOf<String?>(null) }
     var history by rememberSaveable { mutableStateOf(false) }
     var viewed by rememberSaveable { mutableStateOf<String?>(null) }
+    var snapshotSearch by rememberSaveable(viewed) { mutableStateOf("") }
+    var snapshotWeek by rememberSaveable(viewed) { mutableStateOf<Int?>(null) }
     var compared by rememberSaveable { mutableStateOf<String?>(null) }
     var chooseComparison by rememberSaveable { mutableStateOf(false) }
     var session by remember { mutableStateOf<ClassSession?>(null) }
@@ -152,6 +159,14 @@ internal fun TimetableScreen(
     val exams = data.exams.firstOrNull { it.id == term?.id }?.exams.orEmpty()
     val colorOrder = remember(current) { courseColorOrder(allSessions) }
     val selected = list.firstOrNull { it.id == viewed }
+    val snapshotWeeks = remember(selected) { selected?.sessions.orEmpty().map(ClassSession::week).distinct().sorted() }
+    val snapshotGroups = remember(selected, snapshotSearch, snapshotWeek) {
+        val query = snapshotSearch.trim()
+        selected?.sessions.orEmpty().filter { item ->
+            (snapshotWeek == null || item.week == snapshotWeek) &&
+                (item.name.contains(query, true) || item.teacher.contains(query, true) || item.location.contains(query, true))
+        }.groupBy(ClassSession::week).toSortedMap()
+    }
     val comparison = list.firstOrNull { it.id == compared }
     val days = if (data.showTimetableWeekends) 7 else 5
     val weekend = remember(term, week, days, allSessions, exams) {
@@ -208,6 +223,9 @@ internal fun TimetableScreen(
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
                     }
                 }
+                IconButton(onClick = { chooseWeek = true }, enabled = !model.busy) {
+                    Icon(Icons.Rounded.MoreVert, "课表更多选项")
+                }
             }
         },
     ) { padding ->
@@ -224,6 +242,7 @@ internal fun TimetableScreen(
                 val showingWeek = term != null && !history
                 Content(
                     padding,
+                    state = key(history, viewed, compared) { rememberLazyListState() },
                     maxWidth = if (showingWeek) Dp.Infinity else 1120.dp,
                     horizontalPadding = if (showingWeek) 0.dp else 16.dp,
                 ) {
@@ -254,7 +273,20 @@ internal fun TimetableScreen(
                                 if (list.size > 1) FilledTonalButton(onClick = { chooseComparison = true }) { Text("与另一快照比较") }
                             }
                         }
-                        for ((number, sessions) in selected.sessions.groupBy(ClassSession::week).toSortedMap()) {
+                        item(key = "snapshot-filters") {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                InputField("搜索课程、教师或地点", snapshotSearch, { snapshotSearch = it }, leadingIcon = Icons.Rounded.Search)
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("快照周次筛选"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(snapshotWeek == null, { snapshotWeek = null }, { Text("全部周次") })
+                                    snapshotWeeks.forEach { number ->
+                                        FilterChip(snapshotWeek == number, { snapshotWeek = number }, { Text("第 $number 周") })
+                                    }
+                                }
+                            }
+                        }
+                        if (snapshotGroups.isEmpty()) item { Text("没有符合条件的课次") }
+                        for ((number, sessions) in snapshotGroups) {
                             item { Heading("第 $number 周") }
                             items(sessions.size) { index -> SessionChoice(sessions[index]) { session = sessions[index] } }
                         }
@@ -475,27 +507,32 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
     Column {
         Row(Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(role = Role.Button, onClick = choose)
             .semantics { contentDescription = "选择教学周，当前第 $week 周" }, verticalAlignment = Alignment.CenterVertically) {
-            Text("第 $week 周", style = MaterialTheme.typography.titleLarge)
+            Text("第 $week 周", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 22.sp))
             Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(19.dp))
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        BoxWithConstraints {
+            val away = actualWeek in 1..term.weeks && week != actualWeek
+            val compact = maxWidth < (if (away) 206.dp else 158.dp) * LocalDensity.current.fontScale
             val status = when {
                 actualWeek == null -> term.shortLabel()
-                actualWeek < 1 -> "尚未开学 · ${term.shortLabel()}"
-                actualWeek > term.weeks -> "假期中 · ${term.shortLabel()}"
+                actualWeek < 1 -> if (compact) "尚未开学" else "尚未开学 · ${term.shortLabel()}"
+                actualWeek > term.weeks -> if (compact) "假期中" else "假期中 · ${term.shortLabel()}"
+                compact -> term.shortLabel()
                 else -> "${today.monthValue}月${today.dayOfMonth}日 ${weekdays[today.dayOfWeek.value - 1]} · ${term.shortLabel()}"
             }
-            Text(status,
-                Modifier.weight(1f, fill = false).padding(vertical = 2.dp), style = captionStyle,
-                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (actualWeek in 1..term.weeks && week != actualWeek) {
-                Text(
-                    "回本周",
-                    Modifier.clip(CircleShape).background(colors.secondaryContainer).clickable(role = Role.Button, onClick = reset)
-                        .semantics { contentDescription = "回本周" }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(status, Modifier.weight(1f, fill = false).padding(vertical = 2.dp), style = captionStyle,
+                    color = colors.onSurfaceVariant, maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, 11.sp))
+                if (away) {
+                    Text(
+                        "回本周",
+                        Modifier.clip(CircleShape).background(colors.secondaryContainer).clickable(role = Role.Button, onClick = reset)
+                            .semantics { contentDescription = "回本周" }
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -866,7 +903,7 @@ private fun SessionChoice(session: ClassSession, colorIndex: Int = 0, open: () -
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(session.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    listOf(session.whenText, session.location).filter(String::isNotBlank).joinToString(" · "),
+                    listOf(session.whenText, session.teacher, session.location).filter(String::isNotBlank).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

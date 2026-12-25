@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
@@ -227,9 +228,22 @@ class HomeAndTimetableTest {
                 compose.onNodeWithContentDescription("查看${finalExam.name}考试详情").assertIsDisplayed()
                 captureReviewScreen("v3-week-title-final-exam")
                 returnToCurrent.performClick()
-                compose.onNodeWithContentDescription("选择教学周，当前第 2 周").performClick()
+                compose.onNodeWithContentDescription("课表更多选项").assertIsDisplayed().performClick()
                 compose.onNodeWithText("历史快照与对比").performClick()
-                compose.onNodeWithText("当前课表").assertIsDisplayed()
+                compose.onNodeWithText("当前课表").assertIsDisplayed().performClick()
+                val search = compose.onNodeWithText("搜索课程、教师或地点")
+                val weeks = hasAnyAncestor(hasTestTag("快照周次筛选"))
+                search.performTextReplacement("张老师")
+                compose.onNodeWithContentDescription("查看医学实践课次详情").assertIsDisplayed()
+                compose.onNodeWithContentDescription("查看医学统计学课次详情").assertDoesNotExist()
+                compose.onNode(hasText("第 4 周") and weeks).performScrollTo().performClick()
+                compose.onNodeWithText("没有符合条件的课次").assertIsDisplayed()
+                search.performTextReplacement("实验教学楼")
+                compose.onNodeWithContentDescription("查看病理学课次详情").assertIsDisplayed()
+                search.performTextReplacement("组织学")
+                compose.onNodeWithContentDescription("查看组织学课次详情").assertIsDisplayed()
+                captureReviewScreen("snapshot-search")
+                compose.onNodeWithContentDescription("返回").performClick()
                 compose.onNodeWithText("对比上一份快照").performClick()
                 compose.onNodeWithText("新增 3").assertIsDisplayed()
                 compose.onNodeWithText("取消 1").assertIsDisplayed()
