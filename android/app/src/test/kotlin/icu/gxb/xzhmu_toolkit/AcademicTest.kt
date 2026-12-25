@@ -12,6 +12,21 @@ import java.time.LocalDateTime
 
 class AcademicTest {
     @Test
+    fun semesterHeadersUseDegreeCreditsAndExpandMatchingHistory() {
+        val core = CourseRecord(kch = "1", xf = "3", cj = "80", sfxwkc = "是")
+        val other = core.copy(kch = "2", xf = "1", cj = "60", sfxwkc = "否")
+        val stats = computeStats(listOf(core, other))
+        val degree = stats.semesters(true).single().second
+        assertEquals(3.0, degree.gpa!!, 0.0001)
+        assertEquals(3.0, degree.totalCredits, 0.0001)
+        assertEquals(2.5, stats.semesters(false).single().second.gpa!!, 0.0001)
+        assertTrue(semesterExpanded(latest = false, searching = true, override = null))
+        assertFalse(semesterExpanded(latest = false, searching = true, override = false))
+        assertFalse(semesterExpanded(latest = false, searching = false, override = null))
+        assertTrue(semesterExpanded(latest = true, searching = false, override = null))
+    }
+
+    @Test
     fun countsHighestAttemptAndKeepsExemptCreditSeparate() {
         val initial = CourseRecord(kch = "1", kcmc = "系统解剖学", xf = "4", bfzcj = "55", sfxwkc = "是")
         val retry = initial.copy(bfzcj = "90", jd = "4.3")

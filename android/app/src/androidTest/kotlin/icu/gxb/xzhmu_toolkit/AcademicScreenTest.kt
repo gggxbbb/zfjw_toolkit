@@ -2,6 +2,7 @@ package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -33,6 +34,52 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AcademicScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun searchAndFailingFilterExpandEarlierMatchesAndRespectDegreeScope() {
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val store = ToolkitStore(database)
+            val before = runBlocking { store.exportBackup() }
+            try {
+                val early = CourseRecord(kch = "A1", kcmc = "基础医学", xf = "3", cj = "50", sfxwkc = "1",
+                    xnm = "2025", xqm = "1", xnmmc = "2025-2026", xqmmc = "1")
+                val late = early.copy(kch = "B1", kcmc = "临床医学", cj = "55", xqm = "2", xqmmc = "2")
+                runBlocking {
+                    store.saveGrades("manual", listOf(early, late,
+                        early.copy(kch = "A2", kcmc = "体育", xf = "2", cj = "90", sfxwkc = "0")))
+                }
+                reload()
+                compose.onNodeWithContentDescription("成绩").performClick()
+                waitFor("总 GPA")
+                compose.onNodeWithContentDescription("搜索课程").performClick()
+                val search = compose.onNodeWithText("搜索课程名称或编号")
+                search.assertIsFocused().performTextInput("医学")
+                val window = compose.activity.window
+                val ime = WindowInsetsCompat.Type.ime()
+                compose.runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).hide(ime) }
+                compose.waitUntil(5000) { ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == false }
+                compose.onNodeWithText("已隐藏 (", substring = true).assertDoesNotExist()
+                scrollToControl("查看基础医学成绩详情").assertIsDisplayed()
+                scrollToControl("收起${early.semester}").performClick()
+                scroll("成绩内容", "搜索课程名称或编号")
+                search.performTextReplacement("")
+                scrollToControl("展开${early.semester}").assertIsDisplayed()
+                scrollToControl("仅看学位课").performClick()
+                scrollToControl("仅看不及格课程").performClick()
+                scrollToControl("查看基础医学成绩详情").assertIsDisplayed()
+                val heading = compose.onNodeWithContentDescription("收起${early.semester}")
+                heading.assert(hasText("学位 GPA 0.00")).assert(hasText("筛选命中 1 门 · 3.0 学分"))
+                captureReviewScreen("grades-filtered")
+                scrollToControl("仅看不及格课程").performClick()
+                scrollToControl("展开${early.semester}").assertIsDisplayed()
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
 
     @Test
     fun filtersSemesterTrendWhenDegreeCoursesSpanFewerSemesters() {
@@ -142,8 +189,8 @@ class AcademicScreenTest {
                 compose.onNodeWithContentDescription("隐藏记录").performClick()
                 compose.onNodeWithText("确认隐藏").performClick()
                 compose.waitUntil(5000) { runBlocking { store.load().grades.none { it.key == "MED02" } } }
-                scroll("成绩内容", "查看已隐藏")
-                compose.onNodeWithText("查看已隐藏").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                scroll("成绩内容", "已隐藏 (1)")
+                compose.onNodeWithText("已隐藏 (1)").performSemanticsAction(SemanticsActions.OnClick) { it() }
                 compose.onNodeWithContentDescription("筛选已隐藏").assertIsSelected()
                 compose.onNodeWithText("临床技能").assertIsDisplayed()
             } finally {

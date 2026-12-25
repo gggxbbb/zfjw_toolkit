@@ -12,13 +12,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,10 +58,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,32 +73,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
+internal fun semesterExpanded(latest: Boolean, searching: Boolean, override: Boolean?): Boolean =
+    override ?: (searching || latest)
+
 @Composable
 internal fun AcademicScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showHiddenGrades: () -> Unit) {
-    val canvas = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
-    ToolkitScreen(
-        "成绩",
-        actions = {
-            IconButton(onClick = { open(Destination.CaptureGrades) }) {
-                Icon(Icons.Rounded.Download, "采集或导入成绩")
-            }
-        },
-        containerColor = canvas,
-    ) { padding -> GradesScreen(data, model, open, showHiddenGrades, padding) }
+    BoxWithConstraints {
+        GradesScreen(data, model, open, showHiddenGrades, twoColumns = maxWidth >= 760.dp)
+    }
 }
 
 @Composable
 private fun GradesScreen(
-    data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showHiddenGrades: () -> Unit, padding: PaddingValues,
+    data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit, showHiddenGrades: () -> Unit, twoColumns: Boolean,
 ) {
+    val list = rememberLazyListState()
+    val search = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
     var degreeOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var failingOnly by rememberSaveable { mutableStateOf(false) }
     var sortByScore by rememberSaveable { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
+    val regularExpanded = rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     var plansExpanded by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(stateSaver = gradeEntrySaver) { mutableStateOf<GradeListEntry?>(null) }
     var correcting by rememberSaveable { mutableStateOf(false) }
@@ -108,9 +113,12 @@ private fun GradesScreen(
         data.plan?.courses.orEmpty().filter { it.key !in keys && it.name !in names }.distinctBy(PlannedCourse::key)
     }
     val semesters = remember(stats, degreeOnly) { stats.semesters(degreeOnly).toMap() }
-    val realSemesters = remember(stats) { stats.semesters(false).toMap() }
+    val hiddenCount = remember(data.recordOverrides) { data.recordOverrides.patches.count { it.deleted } }
     val matchingTerm = query.trim()
-    val filtering = matchingTerm.isNotEmpty() || degreeOnly || failingOnly
+    val searching = matchingTerm.isNotEmpty() || failingOnly
+    val filtering = searching || degreeOnly
+    val searchExpanded = rememberSaveable(matchingTerm, failingOnly, degreeOnly) { mutableStateOf(hashMapOf<String, Boolean>()) }
+    var expanded by if (searching) searchExpanded else regularExpanded
     val records = remember(data.grades, stats.selectedAttemptIndices, degreeOnly, failingOnly, sortByScore, matchingTerm) {
         val grouped = data.grades.mapIndexedNotNull { index, record ->
             val matches = (!degreeOnly || record.degree) && (!failingOnly || (!record.exempt && !record.passed)) &&
@@ -130,9 +138,24 @@ private fun GradesScreen(
             (it.name.contains(matchingTerm, true) || it.key.contains(matchingTerm, true)) }
     }
     val changeScope = { degreeOnly = !degreeOnly }
-    BoxWithConstraints {
-        val twoColumns = maxWidth >= 760.dp
-        Content(padding, maxWidth = 1120.dp, modifier = Modifier.testTag("成绩内容")) {
+    ToolkitScreen(
+        "成绩",
+        actions = {
+            if (data.grades.isNotEmpty()) IconButton(onClick = {
+                scope.launch {
+                    // 有成绩时，筛选栏前的概览和图表在宽屏占两行，在窄屏占五行。
+                    list.scrollToItem(if (twoColumns) 2 else 5)
+                    search.requestFocus()
+                    keyboard?.show()
+                }
+            }) { Icon(Icons.Rounded.Search, "搜索课程") }
+            IconButton(onClick = { open(Destination.CaptureGrades) }) {
+                Icon(Icons.Rounded.Download, "采集或导入成绩")
+            }
+        },
+        containerColor = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
+    ) { padding ->
+        Content(padding, maxWidth = 1120.dp, modifier = Modifier.testTag("成绩内容"), state = list) {
             if (data.stats == null) item(key = "empty-grades") {
                 EmptyStateCard("暂无成绩", "采集成绩后可查看绩点、学分和学期趋势。", Icons.Rounded.Assessment) {
                     Button(onClick = { open(Destination.CaptureGrades) }) { Text("采集成绩") }
@@ -181,6 +204,8 @@ private fun GradesScreen(
                             { query = it },
                             leadingIcon = Icons.Rounded.Search,
                             imeAction = ImeAction.Search,
+                            modifier = Modifier.focusRequester(search),
+                            onImeAction = { focus.clearFocus() },
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
@@ -199,7 +224,7 @@ private fun GradesScreen(
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilledTonalButton(onClick = { open(Destination.ManageGrades) }) { Text("管理全部数据") }
-                        FilledTonalButton(onClick = showHiddenGrades) { Text("查看已隐藏") }
+                        if (hiddenCount > 0) FilledTonalButton(onClick = showHiddenGrades) { Text("已隐藏 ($hiddenCount)") }
                         if (data.plan == null) FilledTonalButton(onClick = { open(Destination.ManagePlan) }) { Text("管理教学计划") }
                     }
                 }
@@ -213,9 +238,9 @@ private fun GradesScreen(
             }
             if (records.isEmpty() && data.stats != null) item { Text("没有符合条件的成绩记录") }
             for ((semester, entries) in records) {
-                val isExpanded = expanded[semester] ?: (semester == records.keys.first())
+                val isExpanded = semesterExpanded(semester == records.keys.first(), searching, expanded[semester])
                 item(key = "semester-$semester") {
-                    val totals = realSemesters[semester]
+                    val totals = semesters[semester]
                     val count = if (filtering) "筛选命中 ${entries.size} 门" else "${totals?.count ?: 0} 门"
                     val rotation by animateFloatAsState(if (isExpanded) 180f else 0f, label = "学期展开箭头")
                     SheetCard {
@@ -236,7 +261,8 @@ private fun GradesScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                StatusPill("GPA ${display(totals?.gpa)}", Meaning.Info)
+                                val label = if (degreeOnly) "学位 GPA" else "GPA"
+                                StatusPill("$label ${display(totals?.gpa)}", Meaning.Info)
                                 Icon(
                                     Icons.Rounded.KeyboardArrowDown,
                                     if (isExpanded) "收起$semester" else "展开$semester",
