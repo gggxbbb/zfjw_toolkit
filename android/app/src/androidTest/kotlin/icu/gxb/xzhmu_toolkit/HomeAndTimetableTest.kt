@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -15,10 +16,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpRect
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -39,6 +42,54 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class HomeAndTimetableTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun keepsTwoDigitWeekAndToolsReadableWithAWeekendReminder() {
+        val database = ToolkitDatabase.open(compose.activity)
+        try {
+            val store = ToolkitStore(database)
+            val backup = runBlocking { store.exportBackup() }
+            try {
+                val monday = LocalDateTime.now(campusZone).toLocalDate().with(DayOfWeek.MONDAY).minusWeeks(12)
+                val term = TimetableCapture("wide-week", "2026 第一学期", listOf(ClassSession("见习", 14, 6, 1, 2)))
+                runBlocking {
+                    store.setSetting(showTimetableWeekendsFlag, false)
+                    store.saveTimetable(term, monday, 18, null)
+                }
+                compose.runOnUiThread {
+                    ViewModelProvider(compose.activity)[ToolkitModel::class.java].apply {
+                        selectTimetableWeek(term.term, 14)
+                        refresh()
+                    }
+                }
+                waitFor("首页")
+                compose.onNodeWithContentDescription("课表").performClick()
+                waitFor("周末有 1 次课 · 切换 7 天视图")
+                captureReviewScreen("week-title-two-digits")
+                val firstDay = monday.plusWeeks(13)
+                for (label in listOf("第 14 周", "2026秋", "回本周", "5天", "08:40", "${firstDay.monthValue}/${firstDay.dayOfMonth}")) {
+                    compose.onNodeWithText(label, substring = label == "2026秋", useUnmergedTree = true).assertIsDisplayed()
+                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
+                            val layouts = mutableListOf<TextLayoutResult>()
+                            assertTrue(read(layouts))
+                            val layout = layouts.single()
+                            assertTrue("$label 需要完整显示，文本尺寸 ${layout.multiParagraph.width} × ${layout.multiParagraph.height}，可用尺寸 ${layout.size}",
+                                !layout.hasVisualOverflow && !layout.isLineEllipsized(0))
+                        }
+                }
+                compose.onNodeWithContentDescription("课表更多选项").assertIsDisplayed().performClick()
+                compose.onNodeWithText("历史快照与对比").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithContentDescription("关闭选择教学周").performClick()
+                compose.onNodeWithContentDescription("回本周").performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 13 周").assertIsDisplayed()
+                compose.onNodeWithText("20:30", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
 
     @Test
     fun rendersSavedAgendaAndNavigatesBetweenWeeksAndSnapshots() {

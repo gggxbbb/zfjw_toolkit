@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -92,9 +93,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -219,8 +223,9 @@ internal fun TimetableScreen(
                                 (weekend?.let { "，周末有 ${it.summary}" } ?: "")
                         },
                     ) {
-                        Text("${days}天", Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                        Text("${days}天", Modifier.width(44.dp).padding(horizontal = 6.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1,
+                            textAlign = TextAlign.Center, autoSize = TextAutoSize.StepBased(9.sp, 12.sp))
                     }
                 }
                 IconButton(onClick = { chooseWeek = true }, enabled = !model.busy) {
@@ -235,10 +240,6 @@ internal fun TimetableScreen(
         } else {
             BoxWithConstraints {
                 val viewport = maxHeight - padding.calculateTopPadding() - padding.calculateBottomPadding() - LocalDockSpacing.current
-                val reminderSpace = if (weekend == null) 0.dp else 60.dp
-                val minHeight = with(LocalDensity.current) { 40.sp.toDp() }.coerceAtLeast(if (weekend == null) 46.dp else 42.dp)
-                val rowHeight = ((viewport - 12.dp - reminderSpace - weekHeaderHeight - periodGap * 2) / 12)
-                    .coerceAtMost(50.dp).coerceAtLeast(minHeight)
                 val showingWeek = term != null && !history
                 Content(
                     padding,
@@ -328,7 +329,7 @@ internal fun TimetableScreen(
                         }
                         item {
                             key(term.id) {
-                                WeekPager(term, week, now, allSessions, exams, colorOrder, days, rowHeight,
+                                WeekPager(term, week, now, allSessions, exams, colorOrder, days, weekGridMetrics(viewport, weekend != null),
                                     data.showNonCurrentWeekCourses, { model.selectedWeek = it }, { otherWeek = it }) { choices ->
                                     if (choices.size == 1) selectBlock(choices.single()) else conflict = choices
                                 }
@@ -523,14 +524,16 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(status, Modifier.weight(1f, fill = false).padding(vertical = 2.dp), style = captionStyle,
-                    color = colors.onSurfaceVariant, maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, 11.sp))
+                    color = colors.onSurfaceVariant, maxLines = 1, autoSize = TextAutoSize.StepBased(8.sp, 11.sp))
                 if (away) {
                     Text(
                         "回本周",
-                        Modifier.clip(CircleShape).background(colors.secondaryContainer).clickable(role = Role.Button, onClick = reset)
+                        Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * 0.5f).clip(CircleShape).background(colors.secondaryContainer)
+                            .clickable(role = Role.Button, onClick = reset)
                             .semantics { contentDescription = "回本周" }
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(8.sp, 11.sp),
                     )
                 }
             }
@@ -541,7 +544,7 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
 @Composable
 private fun WeekPager(
     term: TimetableTerm, week: Int, now: LocalDateTime, sessions: List<ClassSession>, exams: List<Exam>,
-    colorOrder: Map<String, Int>, days: Int, rowHeight: Dp, showOther: Boolean,
+    colorOrder: Map<String, Int>, days: Int, metrics: WeekGridMetrics, showOther: Boolean,
     select: (Int) -> Unit, openOther: (OtherWeekCourse) -> Unit, open: (List<WeekBlock>) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = week - 1) { term.weeks }
@@ -566,7 +569,7 @@ private fun WeekPager(
         }
         val blocks = remember(classes, tests) { classes.map { WeekBlock.Course(it) } + tests.map { WeekBlock.Test(it) } }
         Column(Modifier.fillMaxWidth().testTag("第 ${index + 1} 周课表").padding(horizontal = 8.dp)) {
-            WeekGrid(term, selectedWeek, now, days, blocks, other, colorOrder, rowHeight, openOther, open)
+            WeekGrid(term, selectedWeek, now, days, blocks, other, colorOrder, metrics, openOther, open)
         }
     }
 }
@@ -613,13 +616,33 @@ private fun overlapLayout(blocks: List<WeekBlock>): List<Overlap> {
 }
 
 private val periodGap = 4.dp
-private val weekHeaderHeight = 38.dp
+private data class WeekGridMetrics(val rowHeight: Dp, val headerHeight: Dp, val trackWidth: Dp, val timeStyle: TextStyle)
+
+@Composable
+private fun weekGridMetrics(viewport: Dp, hasReminder: Boolean): WeekGridMetrics {
+    val type = MaterialTheme.typography
+    val measurer = rememberTextMeasurer()
+    val timeStyle = type.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum")
+    // 单行数字的实际高度受系统字体和缩放影响，按渲染尺寸为上下课时间各留一行。
+    val time = measurer.measure("08:40", timeStyle).size
+    val period = measurer.measure("12", type.labelMedium.copy(fontWeight = FontWeight.SemiBold)).size
+    val weekday = measurer.measure("一", type.labelMedium).size
+    val date = measurer.measure("12/31", type.labelSmall).size
+    return with(LocalDensity.current) {
+        val header = (weekday.height + date.height).toDp() + 6.dp
+        val minimum = ((period.height + 2 * time.height).toDp() + 2.dp).coerceAtLeast(if (hasReminder) 42.dp else 46.dp)
+        val available = viewport - 12.dp - header - periodGap * 2 - if (hasReminder) 60.dp else 0.dp
+        val height = (available / 12).coerceAtMost(50.dp).coerceAtLeast(minimum)
+        WeekGridMetrics(height, header, (time.width.toDp() + 6.dp).coerceAtLeast(36.dp), timeStyle)
+    }
+}
 
 @Composable
 private fun WeekGrid(
     term: TimetableTerm, week: Int, now: LocalDateTime, days: Int, blocks: List<WeekBlock>, other: List<OtherWeekCourse>,
-    colorOrder: Map<String, Int>, rowHeight: Dp, openOther: (OtherWeekCourse) -> Unit, open: (List<WeekBlock>) -> Unit,
+    colorOrder: Map<String, Int>, metrics: WeekGridMetrics, openOther: (OtherWeekCourse) -> Unit, open: (List<WeekBlock>) -> Unit,
 ) {
+    val (rowHeight, weekHeaderHeight, trackWidth, timeStyle) = metrics
     val count = maxOf(13, blocks.maxOfOrNull { it.end } ?: 0, other.maxOfOrNull { it.session.end } ?: 0)
     val overlaps = remember(blocks, days) { (1..days).map { day -> overlapLayout(blocks.filter { it.day == day }) } }
     val scheme = MaterialTheme.colorScheme
@@ -635,7 +658,6 @@ private fun WeekGrid(
         if (position == 5f || position == 10f) rowOffset - periodGap / 2 else rowOffset
     } else null
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val trackWidth = 36.dp
         val dayWidth = (maxWidth - trackWidth) / days
         val gridLineColor = scheme.outlineVariant.copy(alpha = 0.22f)
         val breakLineColor = scheme.outlineVariant.copy(alpha = 0.48f)
@@ -649,9 +671,8 @@ private fun WeekGrid(
                     Column(Modifier.height(rowHeight).semantics { contentDescription =
                         "第 $period 节，${periodTime(period)} 至 ${periodTime(period, true)}" }, verticalArrangement = Arrangement.Center) {
                         Text("$period", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        val timeStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum")
-                        Text(periodTime(period), style = timeStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                        Text(periodTime(period, true), style = timeStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        Text(periodTime(period), Modifier.fillMaxWidth(), style = timeStyle, color = scheme.onSurfaceVariant, maxLines = 1)
+                        Text(periodTime(period, true), Modifier.fillMaxWidth(), style = timeStyle, color = scheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
             }
@@ -669,8 +690,8 @@ private fun WeekGrid(
                         )
                         Surface(shape = CircleShape, color = if (today) scheme.primary else Color.Transparent,
                             contentColor = if (today) scheme.onPrimary else scheme.onSurfaceVariant) {
-                            Text("${date.monthValue}/${date.dayOfMonth}", Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall)
+                            Text("${date.monthValue}/${date.dayOfMonth}", Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall, maxLines = 1, autoSize = TextAutoSize.StepBased(8.sp, 11.sp))
                         }
                     }
                     Box(Modifier.height(top(count) + rowHeight).fillMaxWidth().drawBehind {
