@@ -288,6 +288,7 @@ internal fun InputField(
     leadingIcon: ImageVector? = null,
     clearable: Boolean = true,
     imeAction: ImeAction = ImeAction.Default,
+    modifier: Modifier = Modifier,
     onImeAction: (() -> Unit)? = null,
 ) {
     OutlinedTextField(
@@ -304,7 +305,7 @@ internal fun InputField(
         keyboardActions = if (onImeAction != null) KeyboardActions(onAny = { onImeAction() }) else KeyboardActions.Default,
         shape = MaterialTheme.shapes.small,
         singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     )
 }
 

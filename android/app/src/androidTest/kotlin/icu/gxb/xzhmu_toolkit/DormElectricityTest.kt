@@ -1,6 +1,10 @@
 package icu.gxb.xzhmu_toolkit
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -29,6 +33,29 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DormElectricityTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun pastesSharedLinkAndExplainsWhereToFindIt() = withElectricityPrefs {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("首页")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithTag("设置内容").performScrollToNode(hasText("宿舍电量与预警"))
+        compose.onNodeWithText("宿舍电量与预警").performClick()
+        compose.onNodeWithText("企业微信账号接入").assertIsDisplayed()
+        compose.onNodeWithText("如何获取链接？").performClick()
+        compose.onNodeWithText("复制链接", substring = true).assertIsDisplayed()
+        captureReviewScreen("dorm-link")
+        compose.onNodeWithText("如何获取链接？").performClick()
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        val paste = compose.onNodeWithContentDescription("从剪贴板粘贴")
+        compose.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("空白", " ")) }
+        paste.performClick()
+        compose.onNodeWithText("剪贴板中没有可用链接").assertIsDisplayed()
+        val link = "https://h5.17wanxiao.com/app?customercode=1000058&account=20230001"
+        compose.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("水电链接", link)) }
+        paste.performClick()
+        compose.onNodeWithText(link).assertIsDisplayed()
+        compose.onNodeWithText("提取并查询").assertIsEnabled()
+    }
 
     @Test
     fun configuresLinkThresholdsAndShowsHomeAlertCard() = withElectricityPrefs { history ->
@@ -67,11 +94,12 @@ class DormElectricityTest {
 
         // Navigate to settings via card button and verify validation + threshold persistence
         compose.onNodeWithContentDescription("宿舍电量设置").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText("企业微信账号接入")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("宿舍电量设置内容").performScrollToNode(hasText("企业微信账号接入"))
+        compose.onNodeWithText("202302010410").performScrollTo()
         compose.onNodeWithText("1000058").assertIsDisplayed()
         compose.onNodeWithText("202302010410").assertIsDisplayed()
         compose.onNodeWithText("粘贴 17wanxiao 水电链接").performClick().performTextInput("https://example.com/bad")
-        compose.onNodeWithText("提取并查询").performClick()
+        compose.onNodeWithText("提取并查询").performScrollTo().performClick()
         compose.onNodeWithText("请输入企业微信中的 17wanxiao HTTPS 链接").assertIsDisplayed()
 
         compose.onNodeWithTag("宿舍电量设置内容").performScrollToNode(hasText("保存预警设置"))
@@ -109,10 +137,18 @@ class DormElectricityTest {
             assertEquals(DormAutoRefreshPolicy.EveryOpen, history.autoRefreshPolicy)
 
             compose.waitUntil(5_000) { compose.onAllNodes(hasText("382.49 度")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("宿舍电量设置").performScrollTo()
             compose.waitForIdle()
             captureReviewScreen("dorm-home-unified")
             compose.onNodeWithContentDescription("宿舍电量设置").performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText("自动刷新策略")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("电量概览与预测").assertIsDisplayed()
+            compose.onNodeWithContentDescription("立即刷新").assertHasClickAction().assertIsEnabled()
+            compose.onNodeWithText("当前余额").assertIsDisplayed()
+            compose.onNodeWithText(if (LocalDateTime.now(campusZone).toLocalDate().toString() == "2026-11-29")
+                "今日已用" else "采集日已用").assertIsDisplayed()
+            compose.onNodeWithText("预计可用").assertIsDisplayed()
+            compose.onNodeWithText("近 7 日用电").assertIsDisplayed()
+            captureReviewScreen("dorm-overview")
 
             compose.onNodeWithTag("宿舍电量设置内容").performScrollToNode(hasText("每次打开自动刷新"))
             compose.onNodeWithText("每次打开自动刷新").assertIsDisplayed()

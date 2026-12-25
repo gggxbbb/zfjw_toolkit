@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -55,9 +59,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -275,7 +281,7 @@ internal data class DormElectricitySnapshot(
 ) {
     val configured get() = account != null
     val latest get() = readings.lastOrNull()
-    private val referenceDate: LocalDate?
+    val referenceDate: LocalDate?
         get() = parseCollectedDate(collectedAt)
             ?: latest?.let { Instant.ofEpochMilli(it.time).atZone(campusZone).toLocalDate() }
     val remainingDays get() = electricityDays(readings, weeklyUsage, referenceDate)
@@ -931,11 +937,9 @@ internal fun DormElectricityCard(
                 }
             }
             if (snapshot.weeklyUsage.isNotEmpty()) {
-                val refDate = parseCollectedDate(snapshot.collectedAt)
-                    ?: Instant.ofEpochMilli(latest.time).atZone(campusZone).toLocalDate()
                 CompactWeeklyUsageChart(
                     days = snapshot.weeklyUsage.takeLast(7),
-                    referenceDate = refDate,
+                    referenceDate = snapshot.referenceDate,
                     dailyUsage = snapshot.dailyUsage,
                     increasedUsage = signal.usageChange?.increased == true,
                     onTintedSurface = tone.isTinted,
@@ -1018,6 +1022,7 @@ private fun CompactWeeklyUsageChart(
     val baseAccent = if (onTintedSurface) content else scheme.primary
     val mutedText = if (onTintedSurface) content.copy(alpha = 0.72f) else scheme.onSurfaceVariant
     val yesterdayDate = referenceDate?.minusDays(1)
+    val collectedToday = referenceDate == LocalDate.now(campusZone)
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (onTintedSurface) content.copy(alpha = 0.09f) else scheme.surfaceContainerLow,
@@ -1062,7 +1067,7 @@ private fun CompactWeeklyUsageChart(
                     val isToday = isReferenceDay(day, referenceDate)
                     val wk = shortWeekday(day.weekday)
                     val shortLabel = when {
-                        isToday -> "今"
+                        isToday && collectedToday -> "今"
                         wk.startsWith("周") && wk.length >= 2 -> wk.substring(1, 2)
                         else -> formatShortChartDate(day.date)
                     }
@@ -1090,6 +1095,11 @@ internal fun DormElectricitySettingsScreen(
 ) {
     val (history, snapshot) = rememberElectricitySnapshot()
     var link by rememberSaveable { mutableStateOf("") }
+    var linkError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val clipboard = LocalClipboardManager.current
+    val collectedToday = snapshot.referenceDate == LocalDate.now(campusZone)
     var kwhInput by rememberSaveable(snapshot.thresholdKwh) { mutableStateOf(display(snapshot.thresholdKwh, 1)) }
     var daysInput by rememberSaveable(snapshot.thresholdDays) { mutableStateOf(display(snapshot.thresholdDays, 1)) }
     var thresholdError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1125,9 +1135,11 @@ internal fun DormElectricitySettingsScreen(
                 val result = refreshDormElectricity(history)
                 result.onSuccess {
                     link = ""
-                    snackbar.showSnackbar(if (it.rebound) "已恢复绑定并刷新电量" else "宿舍电量已刷新")
+                    listState.scrollToItem(0)
+                    scope.launch { snackbar.showSnackbar(if (it.rebound) "已恢复绑定并刷新电量" else "宿舍电量已刷新") }
                 }.onFailure {
                     actionError = it.localizedMessage ?: "电量查询失败"
+                    listState.scrollToItem(0)
                 }
             } finally {
                 localBusy = false
@@ -1136,94 +1148,27 @@ internal fun DormElectricitySettingsScreen(
     }
 
     ToolkitScreen("宿舍电量", back, loading = loading) { padding ->
-        Content(padding, modifier = Modifier.testTag("宿舍电量设置内容")) {
-            item {
-                ToolkitCard {
-                    IconLine(Icons.Rounded.Link, "企业微信账号接入")
-                    val account = snapshot.account
-                    if (account != null) {
-                        DetailValue("学校编号", account.school)
-                        DetailValue("学号", account.account)
-                    } else {
-                        Text("在企业微信打开宿舍水电页面并复制链接粘贴到下方，应用仅保留学校编号与学号，其余凭证不会上传或保存。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    InputField("粘贴 17wanxiao 水电链接", link, { link = it; actionError = "" })
-                    if (actionError.isNotBlank()) Text(actionError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(enabled = !loading && link.isNotBlank(), onClick = {
-                            val parsed = runCatching { parseWanxiaoLink(link) }
-                            parsed.onSuccess { queryNow(customAccount = it, customTarget = snapshot.targetRoom, keepTarget = true) }
-                                .onFailure { actionError = it.localizedMessage ?: "无法识别链接" }
-                        }) { Text(if (loading) "正在验证…" else "提取并查询") }
-                        if (account != null) FilledTonalButton(enabled = !loading, onClick = { queryNow() }) {
-                            if (loading) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(if (loading) "正在刷新…" else "立即刷新")
-                        }
-                    }
-                }
-            }
+        Content(padding, modifier = Modifier.testTag("宿舍电量设置内容"), state = listState) {
             if (snapshot.configured) {
-                item {
+                item("overview") {
                     ToolkitCard {
-                        IconLine(Icons.Rounded.Schedule, "自动刷新策略")
-                        DetailValue("当前策略", snapshot.autoRefreshPolicy.label)
-                        Text(snapshot.autoRefreshPolicy.description, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FilledTonalButton(enabled = !loading, onClick = { pickPolicy = true }) {
-                            Text("切换刷新策略")
-                        }
-                    }
-                }
-                item {
-                    ToolkitCard {
-                        IconLine(Icons.Rounded.MeetingRoom, "目标宿舍与自动重绑")
-                        val target = snapshot.targetRoom
-                        DetailValue("绑定策略", if (target == null) "跟随账号当前绑定" else "指定目标宿舍（偏移时自动重绑）")
-                        val shownRoom = target?.fullName ?: snapshot.currentRoom.ifBlank { "待查询" }
-                        DetailValue("当前宿舍", shownRoom)
-                        Text("若平台定期将默认宿舍退回旧房间，选定目标宿舍后每次查询都会核对并自动恢复绑定。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilledTonalButton(enabled = !loading, onClick = { pickRoom = true }) { Text("选择目标宿舍") }
-                            if (target != null) OutlinedButton(enabled = !loading, onClick = {
-                                queryNow(customTarget = null, keepTarget = false)
-                            }) { Text("恢复跟随账号") }
-                        }
-                    }
-                }
-                item {
-                    ToolkitCard {
-                        IconLine(Icons.Rounded.NotificationsActive, "低电量预警")
-                        InputField("低电量提醒阈值（度，0 为关闭）", kwhInput, { kwhInput = it; thresholdError = null }, KeyboardType.Decimal)
-                        InputField("可用时间提醒阈值（天，0 为关闭）", daysInput, { daysInput = it; thresholdError = null }, KeyboardType.Decimal)
-                        thresholdError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                        Button(enabled = !loading, onClick = {
-                            val kwh = kwhInput.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
-                            val days = daysInput.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
-                            if (kwh == null || days == null) {
-                                thresholdError = "请输入非负数字（填 0 表示关闭该提醒）"
-                            } else {
-                                history.setThreshold(kwh)
-                                history.setMinDays(days)
-                                scope.launch { snackbar.showSnackbar("预警阈值已保存") }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("电量概览与预测", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                            IconButton(onClick = { queryNow() }, enabled = !loading) {
+                                if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                                else Icon(Icons.Rounded.Refresh, "立即刷新")
                             }
-                        }) { Text("保存预警设置") }
-                    }
-                }
-                item {
-                    ToolkitCard {
-                        Heading("电量概览与预测")
+                        }
+                        if (actionError.isNotBlank()) Text(actionError, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
                         val latest = snapshot.latest
                         if (latest == null) {
                             Text("暂无读数记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             DetailValue("当前余额", "${display(latest.balance, 2)} 度（≈ ${formatElectricityCost(latest.balance)}）")
                             snapshot.todayUse?.let {
-                                DetailValue("今日已用", "${display(it, 2)} 度（≈ ${formatElectricityCost(it)}）")
+                                DetailValue(if (collectedToday) "今日已用" else "采集日已用",
+                                    "${display(it, 2)} 度（≈ ${formatElectricityCost(it)}）")
                             }
                             DetailValue("预计可用", snapshot.remainingDays?.let { String.format(Locale.CHINA, "%.1f 天", it) } ?: "需至少 1 天耗电记录")
                             snapshot.dailyUsage?.let {
@@ -1240,9 +1185,7 @@ internal fun DormElectricitySettingsScreen(
                     item {
                         ToolkitCard {
                             Heading("近 7 日用电")
-                            val refDate = parseCollectedDate(snapshot.collectedAt)
-                                ?: snapshot.latest?.let { Instant.ofEpochMilli(it.time).atZone(campusZone).toLocalDate() }
-                            WeeklyUsageBarChart(snapshot.weeklyUsage, refDate)
+                            WeeklyUsageBarChart(snapshot.weeklyUsage, snapshot.referenceDate, collectedToday)
                         }
                     }
                 }
@@ -1292,7 +1235,98 @@ internal fun DormElectricitySettingsScreen(
                         }
                     }
                 }
-                item {
+                item("settings-title") { Heading("配置与预警") }
+                item("policy") {
+                    ToolkitCard {
+                        IconLine(Icons.Rounded.Schedule, "自动刷新策略")
+                        DetailValue("当前策略", snapshot.autoRefreshPolicy.label)
+                        Text(snapshot.autoRefreshPolicy.description, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FilledTonalButton(enabled = !loading, onClick = { pickPolicy = true }) { Text("切换刷新策略") }
+                    }
+                }
+                item("room") {
+                    ToolkitCard {
+                        IconLine(Icons.Rounded.MeetingRoom, "目标宿舍与自动重绑")
+                        val target = snapshot.targetRoom
+                        DetailValue("绑定策略", if (target == null) "跟随账号当前绑定" else "指定目标宿舍（偏移时自动重绑）")
+                        val shownRoom = target?.fullName ?: snapshot.currentRoom.ifBlank { "待查询" }
+                        DetailValue("当前宿舍", shownRoom)
+                        Text("若平台定期将默认宿舍退回旧房间，选定目标宿舍后每次查询都会核对并自动恢复绑定。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilledTonalButton(enabled = !loading, onClick = { pickRoom = true }) { Text("选择目标宿舍") }
+                            if (target != null) OutlinedButton(enabled = !loading, onClick = {
+                                queryNow(customTarget = null, keepTarget = false)
+                            }) { Text("恢复跟随账号") }
+                        }
+                    }
+                }
+                item("warnings") {
+                    ToolkitCard {
+                        IconLine(Icons.Rounded.NotificationsActive, "低电量预警")
+                        InputField("低电量提醒阈值（度，0 为关闭）", kwhInput, { kwhInput = it; thresholdError = null }, KeyboardType.Decimal)
+                        InputField("可用时间提醒阈值（天，0 为关闭）", daysInput, { daysInput = it; thresholdError = null }, KeyboardType.Decimal)
+                        thresholdError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        Button(enabled = !loading, onClick = {
+                            val kwh = kwhInput.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+                            val days = daysInput.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+                            if (kwh == null || days == null) {
+                                thresholdError = "请输入非负数字（填 0 表示关闭该提醒）"
+                            } else {
+                                history.setThreshold(kwh)
+                                history.setMinDays(days)
+                                scope.launch { snackbar.showSnackbar("预警阈值已保存") }
+                            }
+                        }) { Text("保存预警设置") }
+                    }
+                }
+            }
+            item("account") {
+                ToolkitCard {
+                    IconLine(Icons.Rounded.Link, "企业微信账号接入")
+                    val account = snapshot.account
+                    if (account != null) {
+                        DetailValue("学校编号", account.school)
+                        DetailValue("学号", account.account)
+                    } else {
+                        Text("应用仅保留学校编号与学号，其余凭证不会上传或保存。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InputField("粘贴 17wanxiao 水电链接", link, { link = it; linkError = null },
+                            keyboard = KeyboardType.Uri, modifier = Modifier.weight(1f))
+                        IconButton(enabled = !loading, onClick = {
+                            val text = clipboard.getText()?.text.orEmpty().trim()
+                            if (text.isBlank()) {
+                                scope.launch { snackbar.showSnackbar("剪贴板中没有可用链接") }
+                            } else {
+                                link = text
+                                linkError = runCatching { parseWanxiaoLink(text) }.exceptionOrNull()?.localizedMessage
+                            }
+                        }) { Icon(Icons.Rounded.ContentPaste, "从剪贴板粘贴") }
+                    }
+                    linkError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !loading && link.isNotBlank() && linkError == null, onClick = {
+                            runCatching { parseWanxiaoLink(link) }.onSuccess { queryNow(customAccount = it) }
+                                .onFailure { linkError = it.localizedMessage ?: "无法识别链接" }
+                        }) { Text(if (loading) "正在验证…" else "提取并查询") }
+                        TextButton(onClick = { showHelp = !showHelp }, modifier = Modifier.semantics {
+                            stateDescription = if (showHelp) "已展开" else "已收起"
+                        }) {
+                            Text("如何获取链接？")
+                            Icon(if (showHelp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                        }
+                    }
+                    if (showHelp) {
+                        Text("1. 在企业微信中打开宿舍水电查询页面。\n2. 打开右上角菜单，选择「复制链接」。\n3. 返回本页，点击粘贴图标，再点击「提取并查询」。",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (snapshot.configured) {
+                item("clear") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                         TextButton(enabled = !loading, onClick = { confirmClear = true }) {
                             Text("清除宿舍电量配置", color = MaterialTheme.colorScheme.error)
@@ -1338,6 +1372,7 @@ internal fun DormElectricitySettingsScreen(
             history.clearAll()
             confirmClear = false
             link = ""
+            linkError = null
             actionError = ""
             scope.launch { snackbar.showSnackbar("宿舍电量配置已清除") }
         }
@@ -1376,7 +1411,7 @@ private fun formatShortChartDate(raw: String): String {
 }
 
 @Composable
-private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: LocalDate?) {
+private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: LocalDate?, collectedToday: Boolean) {
     val maxUse = (days.maxOfOrNull { it.use } ?: 0.0).coerceAtLeast(1.0)
     val summaryDesc = remember(days) {
         days.joinToString("，") { "${it.date} ${display(it.use, 2)} 度" }
@@ -1391,9 +1426,9 @@ private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: Local
             verticalAlignment = Alignment.Bottom,
         ) {
             for (day in days) {
-                val isToday = isReferenceDay(day, referenceDate)
+                val isCollectionDay = isReferenceDay(day, referenceDate)
                 val fraction = (day.use / maxUse).toFloat().coerceIn(0.06f, 1f)
-                val barColor = if (isToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                val barColor = if (isCollectionDay) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                 Column(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1429,9 +1464,9 @@ private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: Local
                         softWrap = false,
                     )
                     Text(
-                        if (isToday) "今日" else shortWeekday(day.weekday).ifBlank { " " },
+                        if (isCollectionDay && collectedToday) "今日" else shortWeekday(day.weekday).ifBlank { " " },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isCollectionDay) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -1440,13 +1475,8 @@ private fun WeeklyUsageBarChart(days: List<DormDailyUsage>, referenceDate: Local
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         for (day in days.asReversed()) {
-            val isToday = isReferenceDay(day, referenceDate)
-            val label = buildString {
-                append(day.date)
-                val wk = shortWeekday(day.weekday)
-                if (wk.isNotBlank()) append(" · $wk")
-                if (isToday) append("（截至采集）")
-            }
+            val note = if (isReferenceDay(day, referenceDate)) "截至采集" else shortWeekday(day.weekday)
+            val label = if (note.isBlank()) day.date else "${day.date} · $note"
             DetailValue(label, "${display(day.use, 2)} 度（≈ ${formatElectricityCost(day.use)}）")
         }
     }
