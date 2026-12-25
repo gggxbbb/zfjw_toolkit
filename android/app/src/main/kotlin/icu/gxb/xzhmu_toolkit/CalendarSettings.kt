@@ -71,16 +71,16 @@ internal fun CalendarSettings(model: ToolkitModel) {
                 }, enabled = !model.busy, modifier = Modifier.semantics { contentDescription = "同步到系统日历" })
             })
         if (enabled && !permitted) SettingsRow("授予日历权限", Icons.Rounded.CalendarMonth,
-            onClick = { permissions.launch(SystemCalendar.permissions) })
+            divider = true, onClick = { permissions.launch(SystemCalendar.permissions) })
         if (enabled && permitted && failure != null) SettingsRow("重试日历同步", Icons.Rounded.CalendarMonth,
-            subtitle = failure, enabled = !model.busy, onClick = { update { model.enableCalendar() } })
+            subtitle = failure, divider = true, enabled = !model.busy, onClick = { update { model.enableCalendar() } })
         CalendarKind.entries.forEach { kind ->
             val minutes = remember(revision, kind) { calendar.minutes(kind) }
             SettingsRow("${kind.label}提醒", Icons.Rounded.Notifications,
                 minutes.sortedDescending().joinToString("、") { reminderOptions.getValue(it) }.ifEmpty { "关闭提醒" },
-                enabled = !model.busy, onClick = { editing = kind })
+                divider = true, enabled = !model.busy, onClick = { editing = kind })
         }
-        SettingsRow("导出 ICS 文件", Icons.Rounded.FileDownload, enabled = !model.busy,
+        SettingsRow("导出 ICS 文件", Icons.Rounded.FileDownload, divider = true, enabled = !model.busy,
             onClick = { choosingExport = true })
     }
     if (choosingExport) AlertDialog(onDismissRequest = { choosingExport = false },
