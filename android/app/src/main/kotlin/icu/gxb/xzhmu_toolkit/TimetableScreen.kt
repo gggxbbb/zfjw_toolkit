@@ -39,6 +39,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.FilterChip
@@ -151,6 +154,9 @@ internal fun TimetableScreen(
     val selected = list.firstOrNull { it.id == viewed }
     val comparison = list.firstOrNull { it.id == compared }
     val days = if (data.showTimetableWeekends) 7 else 5
+    val weekend = remember(term, week, days, allSessions, exams) {
+        term?.let { hiddenWeekendEvents(it, week, days, allSessions, exams) }
+    }
     val selectBlock: (WeekBlock) -> Unit = { block ->
         when (block) {
             is WeekBlock.Course -> session = block.session
@@ -184,23 +190,22 @@ internal fun TimetableScreen(
                     }
                 }
                 val colors = MaterialTheme.colorScheme
-                Surface(
-                    onClick = { model.setting(showTimetableWeekendsFlag, !data.showTimetableWeekends) },
-                    enabled = !model.busy,
-                    shape = CircleShape,
-                    color = colors.secondaryContainer,
-                    contentColor = colors.onSecondaryContainer,
-                    modifier = Modifier.padding(end = 4.dp).semantics {
-                        contentDescription = "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图"
-                    },
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                BadgedBox(modifier = Modifier.padding(end = 4.dp), badge = {
+                    if (weekend != null) Badge(containerColor = if (weekend.exams > 0) Meaning.Warning.colors().accent else colors.primary)
+                }) {
+                    Surface(
+                        onClick = { model.setting(showTimetableWeekendsFlag, !data.showTimetableWeekends) },
+                        enabled = !model.busy,
+                        shape = CircleShape,
+                        color = colors.secondaryContainer,
+                        contentColor = colors.onSecondaryContainer,
+                        modifier = Modifier.semantics {
+                            contentDescription = "当前 $days 天视图，切换为 ${if (days == 5) 7 else 5} 天视图" +
+                                (weekend?.let { "，周末有 ${it.summary}" } ?: "")
+                        },
                     ) {
-                        Icon(Icons.Rounded.CalendarViewWeek, null, Modifier.size(16.dp))
-                        Text("${days}天", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                        Text("${days}天", Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
                     }
                 }
             }
@@ -212,7 +217,10 @@ internal fun TimetableScreen(
         } else {
             BoxWithConstraints {
                 val viewport = maxHeight - padding.calculateTopPadding() - padding.calculateBottomPadding() - LocalDockSpacing.current
-                val rowHeight = ((viewport - 12.dp - weekHeaderHeight - periodGap * 2) / 12).coerceIn(46.dp, 50.dp)
+                val reminderSpace = if (weekend == null) 0.dp else 60.dp
+                val minHeight = with(LocalDensity.current) { 40.sp.toDp() }.coerceAtLeast(if (weekend == null) 46.dp else 42.dp)
+                val rowHeight = ((viewport - 12.dp - reminderSpace - weekHeaderHeight - periodGap * 2) / 12)
+                    .coerceAtMost(50.dp).coerceAtLeast(minHeight)
                 val showingWeek = term != null && !history
                 Content(
                     padding,
@@ -269,6 +277,23 @@ internal fun TimetableScreen(
                         }
                     }
                     else -> {
+                        if (weekend != null) item(key = "weekend") {
+                            val colors = if (weekend.exams > 0) Meaning.Warning.colors() else Meaning.Info.colors()
+                            Surface(
+                                onClick = { model.setting(showTimetableWeekendsFlag, true) },
+                                enabled = !model.busy,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                color = colors.container,
+                                contentColor = colors.onContainer,
+                            ) {
+                                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.CalendarViewWeek, null, Modifier.size(18.dp))
+                                    Text("周末有 ${weekend.summary} · 切换 7 天视图", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
                         item {
                             key(term.id) {
                                 WeekPager(term, week, now, allSessions, exams, colorOrder, days, rowHeight,
@@ -454,7 +479,13 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
             Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(19.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("${today.monthValue}月${today.dayOfMonth}日 ${weekdays[today.dayOfWeek.value - 1]} · ${term.shortLabel()}",
+            val status = when {
+                actualWeek == null -> term.shortLabel()
+                actualWeek < 1 -> "尚未开学 · ${term.shortLabel()}"
+                actualWeek > term.weeks -> "假期中 · ${term.shortLabel()}"
+                else -> "${today.monthValue}月${today.dayOfMonth}日 ${weekdays[today.dayOfWeek.value - 1]} · ${term.shortLabel()}"
+            }
+            Text(status,
                 Modifier.weight(1f, fill = false).padding(vertical = 2.dp), style = captionStyle,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             if (actualWeek in 1..term.weeks && week != actualWeek) {
@@ -963,9 +994,11 @@ internal fun TermSettingsDialog(
     var date by rememberSaveable { mutableStateOf(initial?.toString()) }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val thisMonday = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     ToolkitBottomSheet(
         if (calendar) "选择第一周的周一" else "学期设置",
         close,
+        subtitle = if (calendar) "请点选第一教学周的周一（周二至周日不可选）" else null,
         horizontalPadding = if (calendar) 0.dp else 20.dp,
         footer = if (!calendar) ({
             Button(
@@ -982,10 +1015,9 @@ internal fun TermSettingsDialog(
         }) else null,
     ) {
         if (calendar) {
-            val default = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             val state = rememberDatePickerState(
                 initialSelectedDateMillis = date?.let { utcMillis(LocalDate.parse(it)) },
-                initialDisplayedMonthMillis = utcMillis(date?.let(LocalDate::parse) ?: default),
+                initialDisplayedMonthMillis = utcMillis(date?.let(LocalDate::parse) ?: thisMonday),
                 selectableDates = object : SelectableDates {
                     override fun isSelectableDate(utcTimeMillis: Long) = dateFromPicker(utcTimeMillis).dayOfWeek == DayOfWeek.MONDAY
                 },
@@ -1004,6 +1036,14 @@ internal fun TermSettingsDialog(
             FilledTonalButton(onClick = { calendar = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Event, null, Modifier.padding(end = 8.dp))
                 Text(date ?: "选择第一周的周一")
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                listOf("上周一", "本周一", "下周一").forEachIndexed { index, label ->
+                    AssistChip(onClick = {
+                        date = thisMonday.plusWeeks(index - 1L).toString()
+                        error = null
+                    }, label = { Text(label) })
+                }
             }
             InputField("学期总周数", value, { value = it }, KeyboardType.Number, error)
         }

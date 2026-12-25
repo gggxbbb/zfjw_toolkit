@@ -6,6 +6,25 @@ import org.junit.Test
 
 class TimetableLayoutTest {
     @Test
+    fun countsOnlyWeekendEventsHiddenInTheSelectedWeek() {
+        val term = TimetableTerm("2026-1", "第一学期", LocalDate.of(2026, 8, 31), 16, 0L)
+        val sessions = listOf(
+            ClassSession("内科学", 1, 5, 1, 2),
+            ClassSession("见习", 1, 6, 3, 4),
+            ClassSession("解剖学", 1, 7, 1, 5),
+            ClassSession("儿科学", 2, 6, 1, 2),
+        )
+        val exam = Exam("A", "病理学", "2026-09-06 (18:30-20:30)", "", "", "", "", "")
+        val exams = listOf(exam, exam, exam.copy(time = "2026-09-04 (08:00-10:00)"),
+            exam.copy(time = "2026-09-19 (08:00-10:00)"))
+        assertEquals(WeekendEvents(2, 1), hiddenWeekendEvents(term, 1, 5, sessions, exams))
+        assertEquals(WeekendEvents(1, 0), hiddenWeekendEvents(term, 2, 5, sessions, exams))
+        assertEquals(WeekendEvents(0, 1), hiddenWeekendEvents(term, 3, 5, sessions, exams))
+        assertEquals(null, hiddenWeekendEvents(term, 4, 5, sessions, exams))
+        assertEquals(null, hiddenWeekendEvents(term, 1, 7, sessions, exams))
+    }
+
+    @Test
     fun marksTheCurrentTimeWithinPeriodsAndAtTheirBoundaries() {
         assertEquals(0f, timetableTimePosition(7 * 60f, 13), 0.0001f)
         assertEquals(0.5f, timetableTimePosition(8 * 60f + 20, 13), 0.0001f)

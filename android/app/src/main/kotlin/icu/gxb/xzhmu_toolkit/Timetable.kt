@@ -93,6 +93,22 @@ internal fun courseColorOrder(sessions: List<ClassSession>): Map<String, Int> =
 internal data class ExamSlot(val exam: Exam, val day: Int, val start: Int, val end: Int)
 internal data class OtherWeekCourse(val session: ClassSession, val weeks: List<Int>)
 
+internal data class WeekendEvents(val classes: Int, val exams: Int) {
+    val summary get() = listOfNotNull(
+        if (exams > 0) "$exams 场考试" else null,
+        if (classes > 0) "$classes 次课" else null,
+    ).joinToString("、")
+}
+
+internal fun hiddenWeekendEvents(
+    term: TimetableTerm, week: Int, days: Int, sessions: List<ClassSession>, exams: List<Exam>,
+): WeekendEvents? {
+    if (days != 5) return null
+    val classes = sessions.count { it.week == week && it.day in 6..7 }
+    val tests = examSlots(term, week, exams).count { it.day in 6..7 }
+    return if (classes + tests > 0) WeekendEvents(classes, tests) else null
+}
+
 internal fun lastExamWeek(monday: LocalDate, exams: List<Exam>): Int {
     val lastDay = exams.mapNotNull { exam ->
         exam.end?.takeIf { end -> exam.start?.isBefore(end) == true }?.toLocalDate()

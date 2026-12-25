@@ -75,6 +75,8 @@ class HomeAndTimetableTest {
                 val exams = if (nextExamDate == gridExamDate) listOf(nextExam) else
                     listOf(nextExam, nextExam.copy(code = "MED02", name = "医学综合考试", time = "$gridExamDate (19:00-20:30)"))
                 val gridExam = exams.last()
+                val weekendExam = nextExam.copy(code = "MED04", name = "医学伦理学",
+                    time = "${monday.plusWeeks(3).plusDays(6)} (09:00-11:00)")
                 val finalExamDate = monday.plusWeeks(8).plusDays(3)
                 val finalExam = nextExam.copy(code = "MED03", name = "学期最后一场考试", time = "$finalExamDate (19:00-20:30)")
                 runBlocking {
@@ -88,7 +90,7 @@ class HomeAndTimetableTest {
                         StoredTimetable("test-current", term, stamp, listOf(focus, later, conflict, practice, weekend) + stable),
                     ))
                     store.saveGrades("manual", listOf(CourseRecord(kch = "MED01", kcmc = "解剖学", xf = "4", cj = "85", sfxwkc = "1")))
-                    store.saveExams(ExamCapture(term, termLabel, exams + finalExam))
+                    store.saveExams(ExamCapture(term, termLabel, exams + weekendExam + finalExam))
                 }
                 compose.runOnUiThread {
                     ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh()
@@ -165,12 +167,17 @@ class HomeAndTimetableTest {
                 compose.onNodeWithText("第 4 周").performClick()
                 val weekFour = hasAnyAncestor(hasTestTag("第 4 周课表"))
                 val weekendClass = compose.onNode(weekFour and hasContentDescription("${weekend.name}，${weekend.whenText}"))
-                compose.onNodeWithContentDescription(switchToSevenDays).assertIsDisplayed()
+                compose.onNodeWithContentDescription("$switchToSevenDays，周末有 1 场考试、1 次课").assertIsDisplayed()
                 compose.onNode(weekFour and hasText("六")).assertDoesNotExist()
                 weekendClass.assertDoesNotExist()
-                compose.onNodeWithContentDescription(switchToSevenDays).performClick()
+                val weekendHint = compose.onNodeWithText("周末有 1 场考试、1 次课 · 切换 7 天视图")
+                weekendHint.assertIsDisplayed()
+                captureReviewScreen("weekend-reminder")
+                weekendHint.performClick()
                 waitForViewToggle(switchToFiveDays)
+                weekendHint.assertDoesNotExist()
                 weekendClass.assertIsDisplayed()
+                compose.onNode(weekFour and hasContentDescription("查看医学伦理学考试详情")).assertIsDisplayed()
                 compose.onNodeWithContentDescription("选择教学周，当前第 4 周").performClick()
                 compose.onNodeWithText("第 3 周").performClick()
                 for (period in 1..12) compose.onNode(
@@ -204,7 +211,15 @@ class HomeAndTimetableTest {
                 weekPager.performTouchInput { swipeLeft() }
                 compose.onNodeWithContentDescription("选择教学周，当前第 4 周").assertIsDisplayed().performClick()
                 compose.onNodeWithText("学期设置").performClick()
+                compose.onNodeWithText("本周一").performClick()
+                compose.onNodeWithText(monday.plusWeeks(1).toString()).assertIsDisplayed()
+                compose.onNodeWithText("下周一").performClick()
+                compose.onNodeWithText(monday.plusWeeks(2).toString()).assertIsDisplayed()
+                compose.onNodeWithText("上周一").performClick()
+                captureReviewScreen("term-presets")
                 compose.onNodeWithText(monday.toString()).performClick()
+                compose.onNodeWithText("请点选第一教学周的周一（周二至周日不可选）").assertIsDisplayed()
+                captureReviewScreen("term-monday")
                 compose.onNodeWithText("选择日期").assertIsDisplayed()
                 compose.onNodeWithContentDescription("关闭选择第一周的周一").performClick()
                 compose.onNodeWithContentDescription("选择教学周，当前第 4 周").performClick()
