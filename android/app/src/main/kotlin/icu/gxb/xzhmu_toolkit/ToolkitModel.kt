@@ -1,6 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
@@ -35,6 +36,15 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
         private set
     var selectedTerm by mutableStateOf<String?>(null)
     var selectedWeek by mutableStateOf<Int?>(null)
+    var timetableRequest by mutableIntStateOf(0)
+        private set
+
+    fun selectTimetableWeek(term: String?, week: Int?) {
+        selectedTerm = term
+        selectedWeek = week
+        timetableRequest++
+    }
+
     var backgroundSync by mutableStateOf(BackgroundSyncState())
         private set
     private val dataAccess = Mutex()

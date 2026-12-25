@@ -24,13 +24,14 @@ internal data class StoredChange(
         val module = CaptureKind.valueOf(kind)
         val lines = body.getJSONArray("details")
         return AcademicChange(id, module, term, action, title, List(lines.length(), lines::getString), capturedAt,
-            body.optJSONObject("before"), body.optJSONObject("after"))
+            body.optJSONObject("before"), body.optJSONObject("after"), isRead)
     }
 }
 
 internal data class AcademicChange(
     val id: String, val kind: CaptureKind, val term: String?, val action: String, val title: String,
     val details: List<String>, val capturedAt: Long, val before: JSONObject?, val after: JSONObject?,
+    val isRead: Boolean,
 ) {
     val beforeSession = before?.takeIf { kind == CaptureKind.Timetable }?.let(ClassSession::fromJson)
     val afterSession = after?.takeIf { kind == CaptureKind.Timetable }?.let(ClassSession::fromJson)

@@ -30,6 +30,40 @@ class OnlineCaptureTest {
     private val plan = TeachingPlan("临床医学", 4.0, listOf(PlannedCourse("MED01", "解剖学", 4.0, "", "", "")), "A")
 
     @Test
+    fun limitsHistoryAfterSortingAndPreservesEveryChangeInBackup() = runBlocking {
+        val name = "history-${UUID.randomUUID()}.db"
+        val database = Room.databaseBuilder(context, ToolkitDatabase::class.java, name).build()
+        try {
+            val store = ToolkitStore(database)
+            val originals = List(101) { grade.copy(kch = "MED$it", kcmc = "课程 $it") }
+            val changed = originals.map { it.copy(cj = "83") }
+            val time = 1_800_000_000L
+            store.applyOnlineCapture(CaptureBatch(grades = originals), time)
+            store.applyOnlineCapture(CaptureBatch(grades = changed), time + 1)
+            val batch = store.load().unreadChanges.map { it.id }.sorted()
+            assertEquals(101, batch.size)
+            store.markChangesRead(listOf(batch.first()))
+            store.applyOnlineCapture(CaptureBatch(grades = changed.dropLast(1) + changed.last().copy(cj = "85")), time + 2)
+            val recent = store.recentChanges()
+            assertEquals(100, recent.size)
+            assertEquals(time + 2, recent.first().capturedAt)
+            assertEquals(batch.take(99), recent.drop(1).map { it.id })
+            assertEquals(listOf(batch.first()), recent.filter { it.isRead }.map { it.id })
+            assertEquals(recent.take(2), store.recentChanges(2))
+            val backup = BackupDocument.parse(store.exportBackup().encode())
+            assertEquals(102, backup.data.getJSONArray("academicChanges").length())
+            store.markChangesRead(listOf(recent.first().id))
+            store.restoreBackup(store.previewBackup(backup), replace = true)
+            assertEquals(recent, store.recentChanges())
+            assertEquals(101, store.load().unreadChanges.size)
+        } finally {
+            database.close()
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
     fun savesSuccessfulCapturesOnceAndRestoresPendingTermsAndIndividualReads() = runBlocking {
         val name = "online-${UUID.randomUUID()}.db"
         fun open() = Room.databaseBuilder(context, ToolkitDatabase::class.java, name).build()

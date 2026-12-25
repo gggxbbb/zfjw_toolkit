@@ -90,6 +90,7 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
     val state = model.backgroundSync
     val data = model.data
     var configuringTerm by rememberSaveable { mutableStateOf<String?>(null) }
+    var history by rememberSaveable { mutableStateOf(false) }
     val pendingTerms = data?.pendingTimetables.orEmpty()
     val storedTimes = mapOf(
         CaptureKind.Grades to data?.gradeHistory?.firstOrNull()?.capturedAt,
@@ -175,6 +176,7 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
                 }
             }
         }
+        TextButton(onClick = { history = true }, modifier = Modifier.fillMaxWidth()) { Text("查看历史更新记录") }
         if (state.status == SyncIndicatorStatus.Offline) {
             SheetNoticeBox(Meaning.Neutral) {
                 Text("当前网络未满足后台联网条件。", style = MaterialTheme.typography.bodyMedium)
@@ -207,10 +209,17 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
                 }
             }
         }
-    } else {
+    } else if (!history) {
         ToolkitBottomSheet("教务数据同步", dismiss, subtitle = lastSync,
             headerBadge = { StatusPill(state.status.label, state.status.meaning) },
             footer = { actions() }) { details() }
+    }
+    if (history) {
+        HistoryUpdatesSheet(model, { history = false }) {
+            history = false
+            if (fullScreen) dismiss()
+            open(it)
+        }
     }
     pendingTerms.firstOrNull { it.term == configuringTerm }?.let { term ->
         val lastCourseWeek = term.sessions.lastWeek()

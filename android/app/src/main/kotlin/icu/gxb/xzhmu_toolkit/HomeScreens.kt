@@ -197,8 +197,7 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
             else -> today
         }
         val selected = data.terms.homeTermAt(day) ?: data.terms.filter { it.monday <= day }.maxByOrNull(TimetableTerm::monday)
-        model.selectedTerm = selected?.id
-        model.selectedWeek = selected?.weekAt(day)?.coerceIn(1, selected.configuredWeeks)
+        model.selectTimetableWeek(selected?.id, selected?.weekAt(day)?.coerceIn(1, selected.configuredWeeks))
         open(Destination.Timetable)
     }
     val homeCanvas = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
@@ -255,8 +254,10 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
         }
     }
     selection?.let { detail ->
-        HomeDetailSheet(detail, courseColors, { selection = null }, { selection = HomeDetail.Update(it) },
-            { selection = null; open(Destination.Exams) })
+        HomeDetailSheet(detail, courseColors, model, { selection = null }, { selection = HomeDetail.Update(it) }) {
+            selection = null
+            open(it)
+        }
     }
     data.pendingTimetables.firstOrNull { it.term == configure }?.let { pending ->
         TermSettingsDialog(null, pending.sessions.lastWeek(), pending.sessions.lastWeek(), { configure = null }) { monday, weeks ->

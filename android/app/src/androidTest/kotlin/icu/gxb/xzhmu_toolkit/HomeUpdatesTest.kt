@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.lifecycle.ViewModelProvider
@@ -204,6 +205,100 @@ class HomeUpdatesTest {
                 acknowledge.performClick()
                 compose.waitUntil(5_000) { remaining().isEmpty() }
                 compose.waitUntil(5_000) { compose.onAllNodes(hasText("教务更新")).fetchSemanticsNodes().isEmpty() }
+            } finally {
+                runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun marksDisplayedUpdatesAndOpensChangedAndCancelledWeeksFromHistory() {
+        val database = ToolkitDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val store = ToolkitStore(database)
+            val backup = runBlocking { store.exportBackup() }
+            try {
+                val date = LocalDate.now(campusZone).plusDays(1)
+                val exam = Exam("U1", "综合考核", "$date (08:00-09:30)", "一教", "主校区", "期末", "", "")
+                val moved = ClassSession("生物化学", 1, 1, 1, 2)
+                val cancelled = ClassSession("临床技能", 3, 2, 3, 4)
+                val added = ClassSession("组织胚胎学", 5, 3, 5, 6)
+                val term = TimetableCapture("updates-week", "秋季学期", listOf(moved, cancelled))
+                val exams = ExamCapture(term.term, term.label, listOf(exam))
+                val grades = listOf("医学英语", "医学统计").map { CourseRecord(kch = it, kcmc = it, cj = "75", xf = "2") }
+                val time = Instant.now().epochSecond
+                val changed = CaptureBatch(grades = grades.map { it.copy(cj = "85") },
+                    exams = exams.copy(exams = listOf(exam.copy(venue = "三教"))),
+                    timetable = term.copy(sessions = listOf(moved.copy(week = 4), added)))
+                runBlocking {
+                    store.applyOnlineCapture(CaptureBatch(grades = grades, exams = exams, timetable = term), time)
+                    store.configurePendingTerm(term.term, date.with(java.time.DayOfWeek.MONDAY), 8)
+                    database.dao().clearChanges()
+                    store.applyOnlineCapture(changed, time + 1)
+                }
+                fun unread() = runBlocking { store.load().unreadChanges }
+                fun allUpdates(count: Int) {
+                    val label = "查看全部 $count 项更新"
+                    compose.onNodeWithTag("首页内容").performScrollToNode(hasText(label))
+                    compose.onNodeWithText(label).performClick()
+                }
+                fun openHistory() {
+                    compose.onNodeWithContentDescription("查看教务数据同步").performClick()
+                    compose.onNodeWithText("查看历史更新记录").performScrollTo().performClick()
+                    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("历史教务更新")).fetchSemanticsNodes().isNotEmpty() }
+                }
+                fun checkWeek(week: Int) {
+                    compose.onNodeWithText("前往查看").performClick()
+                    val title = "选择教学周，当前第 $week 周"
+                    compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(title)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithContentDescription(title).assertIsDisplayed()
+                    compose.runOnIdle {
+                        val model = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
+                        assertEquals(term.term, model.selectedTerm)
+                        assertEquals(week, model.selectedWeek)
+                    }
+                }
+                compose.runOnUiThread { ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh() }
+                val examDetails = "查看${exam.name}考试详情"
+                compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(examDetails)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription(examDetails).performClick()
+                compose.onNodeWithText("标为已读").performScrollTo().performClick()
+                compose.waitUntil(5_000) { unread().size == 5 }
+                allUpdates(5)
+                compose.onNodeWithTag("全部教务更新").performScrollToNode(hasText(moved.name))
+                compose.onNode(hasText(moved.name) and hasAnyAncestor(hasTestTag("全部教务更新"))).performClick()
+                checkWeek(4)
+                openHistory()
+                fun history() = compose.onNodeWithTag("历史教务更新")
+                val inHistory = hasAnyAncestor(hasTestTag("历史教务更新"))
+                val inFilters = hasAnyAncestor(hasTestTag("历史更新筛选"))
+                compose.onNode(hasText("考表") and inFilters).performClick()
+                history().performScrollToNode(hasText(exam.name))
+                compose.onNode(hasText(exam.name) and hasText("已读") and inHistory).assertIsDisplayed().performClick()
+                compose.onNodeWithText("标为已读").assertDoesNotExist()
+                compose.onNodeWithContentDescription("关闭${exam.name}").performClick()
+                compose.onNode(hasText("课表") and inFilters).performClick()
+                compose.onNode(hasText(exam.name) and inHistory).assertDoesNotExist()
+                captureReviewScreen("history-timetable")
+                history().performScrollToNode(hasText(cancelled.name))
+                compose.onNode(hasText(cancelled.name) and hasText("未读") and inHistory).performClick()
+                checkWeek(3)
+                openHistory()
+                history().performScrollToNode(hasText(added.name))
+                compose.onNode(hasText(added.name) and inHistory).performClick()
+                compose.onNodeWithText("标为已读").performClick()
+                compose.waitUntil(5_000) { unread().size == 4 }
+                compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("历史教务更新")).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("关闭历史更新记录").performClick()
+                compose.onNodeWithContentDescription("关闭教务数据同步").performClick()
+                compose.onNodeWithContentDescription("首页").performClick()
+                allUpdates(4)
+                runBlocking { store.applyOnlineCapture(CaptureBatch(grades = changed.grades!!.map { it.copy(cj = "90") }), time + 2) }
+                compose.onNodeWithText("全部标为已读").performClick()
+                compose.waitUntil(5_000) { unread().size == 2 }
+                assertTrue(unread().all { it.capturedAt == time + 2 })
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
             }

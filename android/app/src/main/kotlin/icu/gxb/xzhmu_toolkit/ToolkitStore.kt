@@ -127,6 +127,9 @@ internal interface ToolkitDao {
     @Query("SELECT * FROM academic_changes ORDER BY capturedAt DESC, id")
     suspend fun changes(): List<StoredChange>
 
+    @Query("SELECT * FROM academic_changes ORDER BY capturedAt DESC, id ASC LIMIT :limit")
+    suspend fun recentChanges(limit: Int): List<StoredChange>
+
     @Query("SELECT * FROM academic_changes WHERE isRead = 0 ORDER BY capturedAt DESC, id")
     suspend fun unreadChanges(): List<StoredChange>
 
@@ -391,6 +394,11 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         return if (previous == null) {
             if (term == null) "已保存，待设置学期起始日期" else "已保存课表"
         } else recordChanges(CaptureKind.Timetable, capture.term, at, changes)
+    }
+
+    suspend fun recentChanges(limit: Int = 100): List<StoredChange> {
+        require(limit >= 0) { "查询条数须为非负数" }
+        return dao.recentChanges(limit)
     }
 
     suspend fun markChangesRead(ids: List<String>) = db.withTransaction {

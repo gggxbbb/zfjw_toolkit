@@ -10,19 +10,34 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal sealed interface HomeDetail {
     data class Course(val item: CampusClass, val changes: List<AcademicChange>) : HomeDetail
@@ -52,6 +67,7 @@ private fun ChangeRow(
     showGpa: Boolean = false,
     onTintedSurface: Boolean = false,
     inCardContainer: Boolean = false,
+    showHistory: Boolean = false,
     open: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -68,6 +84,13 @@ private fun ChangeRow(
         shape = MaterialTheme.shapes.small,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showHistory) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
+                    if (change.isRead) StatusPill("已读", Meaning.Neutral) else StatusPill("未读", Meaning.Info)
+                    Text("${change.kind.label} · ${instantLabel(change.capturedAt)}", Modifier.align(Alignment.CenterVertically),
+                        style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusPill(change.action, change.tone)
                 Text(change.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -129,12 +152,13 @@ private fun ChangeDetails(change: AcademicChange, showHeader: Boolean = true) {
 }
 
 @Composable
-internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, close: () -> Unit,
-    select: (AcademicChange) -> Unit, examSchedule: () -> Unit) {
+internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, model: ToolkitModel, close: () -> Unit,
+    select: (AcademicChange) -> Unit, open: (Destination) -> Unit) {
     val attachments: @Composable (List<AcademicChange>) -> Unit = { changes ->
         changes.firstOrNull()?.let { first ->
             SheetNoticeBox(first.tone) {
                 ChangeDetails(first)
+                ChangeActions(first, model, close, open)
             }
         }
         changes.drop(1).forEach { ChangeRow(it, inCardContainer = true) { select(it) } }
@@ -142,29 +166,114 @@ internal fun HomeDetailSheet(detail: HomeDetail, colors: Map<String, Int>, close
     when (detail) {
         is HomeDetail.Course -> SessionDetails(detail.item.session, colorIndex = colors[detail.item.session.name] ?: 0,
             changeDetails = { attachments(detail.changes) }, close = close)
-        is HomeDetail.Examination -> ExamDetails(detail.exam, close, { attachments(detail.changes) }, examSchedule)
-        is HomeDetail.Update -> ToolkitBottomSheet(
-            title = detail.change.title,
-            dismiss = close,
-            subtitle = detail.change.kind.label,
-            headerBadge = { StatusPill(detail.change.action, detail.change.tone) },
-        ) {
-            SheetCard {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChangeDetails(detail.change, showHeader = false)
-                }
-            }
-        }
+        is HomeDetail.Examination -> ExamDetails(detail.exam, close, { attachments(detail.changes) }) { open(Destination.Exams) }
+        is HomeDetail.Update -> UpdateDetailSheet(detail.change, model, close, open)
         is HomeDetail.Updates -> ToolkitBottomSheet(
             title = "教务更新",
             dismiss = close,
             scrollable = false,
             headerBadge = { StatusPill("${detail.changes.size} 项", Meaning.Info) },
+            footer = {
+                Button(onClick = { model.update({ markChangesRead(detail.changes.map(AcademicChange::id)) }, close) },
+                    enabled = !LocalBusy.current, modifier = Modifier.fillMaxWidth()) { Text("全部标为已读") }
+            },
         ) {
             val withGpa = detail.changes.lastGradeInBatch()
-            LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.heightIn(max = 520.dp).testTag("全部教务更新"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(detail.changes, key = { it.id }) { change ->
                     ChangeRow(change, change.id in withGpa, inCardContainer = true) { select(change) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangeActions(change: AcademicChange, model: ToolkitModel, close: () -> Unit, open: (Destination) -> Unit) {
+    val busy = LocalBusy.current
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        if (!change.isRead) {
+            TextButton(onClick = { model.update({ markChangesRead(listOf(change.id)) }, close) }, enabled = !busy) {
+                Text("标为已读")
+            }
+        }
+        Button(onClick = {
+            val destination = when (change.kind) {
+                CaptureKind.Timetable -> {
+                    if (model.data?.terms?.any { it.id == change.term } == true) {
+                        val week = change.afterSession?.week ?: change.beforeSession?.week ?: model.selectedWeek
+                        model.selectTimetableWeek(change.term, week)
+                    }
+                    Destination.Timetable
+                }
+                CaptureKind.Exams -> Destination.Exams
+                CaptureKind.Grades, CaptureKind.Plan -> Destination.Grades
+            }
+            open(destination)
+        }, enabled = !busy) { Text("前往查看") }
+    }
+}
+
+@Composable
+private fun UpdateDetailSheet(change: AcademicChange, model: ToolkitModel, close: () -> Unit, open: (Destination) -> Unit) {
+    ToolkitBottomSheet(
+        title = change.title,
+        dismiss = close,
+        subtitle = "${change.kind.label} · ${instantLabel(change.capturedAt)}",
+        headerBadge = { StatusPill(change.action, change.tone) },
+        footer = { ChangeActions(change, model, close, open) },
+    ) {
+        SheetCard {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChangeDetails(change, showHeader = false)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HistoryUpdatesSheet(model: ToolkitModel, dismiss: () -> Unit, open: (Destination) -> Unit) {
+    var filter by rememberSaveable { mutableStateOf<CaptureKind?>(null) }
+    var selected by remember { mutableStateOf<AcademicChange?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    val result = produceState<Result<List<AcademicChange>>?>(null, model.data?.unreadChanges, retry) {
+        value = try {
+            val records = model.store.recentChanges()
+            Result.success(withContext(Dispatchers.Default) { records.map(StoredChange::toChange) })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }.value
+    val list = rememberLazyListState()
+    selected?.let { change ->
+        UpdateDetailSheet(change, model, { selected = null }, open)
+        return
+    }
+    ToolkitBottomSheet("历史更新记录", dismiss, scrollable = false, subtitle = "最近 100 条教务更新") {
+        FlowRow(Modifier.fillMaxWidth().testTag("历史更新筛选"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (kind in listOf(null, CaptureKind.Timetable, CaptureKind.Exams, CaptureKind.Grades, CaptureKind.Plan)) {
+                FilterChip(selected = filter == kind, onClick = {
+                    filter = kind
+                    list.requestScrollToItem(0)
+                }, label = { Text(kind?.label ?: "全部") })
+            }
+        }
+        when {
+            result == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            result.isFailure -> SheetNoticeBox(Meaning.Danger) {
+                Text(result.exceptionOrNull()?.message ?: "历史更新记录加载失败")
+                TextButton(onClick = { retry++ }) { Text("重试") }
+            }
+            else -> {
+                val matches = result.getOrThrow().filter { filter == null || it.kind == filter }
+                if (matches.isEmpty()) Text("暂无${filter?.label.orEmpty()}更新")
+                LazyColumn(Modifier.heightIn(max = 520.dp).testTag("历史教务更新"), state = list,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(matches, key = { it.id }) { change ->
+                        ChangeRow(change, inCardContainer = true, showHistory = true) { selected = change }
+                    }
                 }
             }
         }

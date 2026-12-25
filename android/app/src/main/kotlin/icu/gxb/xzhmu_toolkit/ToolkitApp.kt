@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -194,9 +195,11 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                         composable(Destination.Timetable.name) {
                             data?.let {
                                 renderRoot {
-                                    TimetableScreen(it, model, open) { termId ->
-                                        nav.navigate("${Destination.CourseProgress.name}/${encodeRoute(termId)}") {
-                                            launchSingleTop = true
+                                    key(model.timetableRequest) {
+                                        TimetableScreen(it, model, open) { termId ->
+                                            nav.navigate("${Destination.CourseProgress.name}/${encodeRoute(termId)}") {
+                                                launchSingleTop = true
+                                            }
                                         }
                                     }
                                 }
