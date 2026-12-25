@@ -961,7 +961,7 @@ internal fun SessionDetails(session: ClassSession, weeks: List<Int> = emptyList(
         if (rows.isNotEmpty()) {
             SheetCard {
                 rows.forEachIndexed { index, (label, value, icon) ->
-                    SheetInfoRow(label, value, icon, divider = index > 0)
+                    SheetInfoRow(label, value, icon, divider = index > 0, copyable = label == "上课地点" || label == "任课教师")
                 }
             }
         }
@@ -983,8 +983,9 @@ internal fun ExamDetails(exam: Exam, close: () -> Unit, changeDetails: @Composab
     ) {
         changeDetails()
         SheetCard {
-            SheetInfoRow("考试时间", exam.time, Icons.Rounded.AccessTime)
-            SheetInfoRow("考试地点", exam.location.ifBlank { "考场待定" }, Icons.Rounded.LocationOn, divider = true)
+            SheetInfoRow("考试时间", exam.time, Icons.Rounded.AccessTime, copyable = exam.time.isNotBlank())
+            SheetInfoRow("考试地点", exam.location.ifBlank { "考场待定" }, Icons.Rounded.LocationOn,
+                divider = true, copyable = exam.location.isNotBlank())
             if (exam.method.isNotBlank()) SheetInfoRow("考试方式", exam.method, divider = true)
         }
         if (exam.note.isNotBlank()) {

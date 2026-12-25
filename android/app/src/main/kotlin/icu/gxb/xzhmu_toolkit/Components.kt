@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +71,7 @@ import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +82,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,10 +94,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -101,6 +108,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -608,9 +616,11 @@ internal fun ToolkitBottomSheet(
             sheetGesturesEnabled = !busy,
             containerColor = sheetContainer,
         ) {
-            CompositionLocalProvider(LocalRippleConfiguration provides contentRipple) {
+            val snackbar = remember { SnackbarHostState() }
+            CompositionLocalProvider(LocalRippleConfiguration provides contentRipple, LocalSnackbar provides snackbar) {
                 val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
                 Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = horizontalPadding).padding(bottom = 18.dp)) {
+                    SnackbarHost(snackbar)
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = if (horizontalPadding == 0.dp) 16.dp else 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -683,11 +693,22 @@ internal fun SheetInfoRow(
     value: String,
     icon: ImageVector? = null,
     divider: Boolean = false,
+    copyable: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     if (divider) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+    val action = if (copyable) {
+        val clipboard = LocalClipboardManager.current
+        val snackbar = LocalSnackbar.current
+        val scope = rememberCoroutineScope()
+        Modifier.clickable(role = Role.Button) {
+            clipboard.setText(AnnotatedString(value))
+            snackbar.currentSnackbarData?.dismiss()
+            scope.launch { snackbar.showSnackbar("已复制$label") }
+        }
+    } else Modifier
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().then(action).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -700,6 +721,7 @@ internal fun SheetInfoRow(
             color = scheme.onSurface,
             textAlign = TextAlign.End,
         )
+        if (copyable) Icon(Icons.Rounded.ContentCopy, "复制$label", Modifier.size(18.dp), tint = scheme.primary)
     }
 }
 

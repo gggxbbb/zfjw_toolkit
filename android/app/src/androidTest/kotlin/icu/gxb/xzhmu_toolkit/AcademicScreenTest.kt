@@ -188,6 +188,7 @@ class AcademicScreenTest {
                 scrollToControl("查看临床技能成绩详情").performClick()
                 compose.onNodeWithContentDescription("修正成绩或学分").assertIsDisplayed()
                 captureReviewScreen("v3-grades-correction")
+                compose.copyAndCheck("课程代码", "MED02")
                 compose.onNodeWithContentDescription("修正成绩或学分").performClick()
                 compose.onNodeWithText("学分").performScrollTo().performTextReplacement("2")
                 compose.activityRule.scenario.recreate()

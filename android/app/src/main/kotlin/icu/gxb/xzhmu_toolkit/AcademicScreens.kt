@@ -299,7 +299,7 @@ private fun GradesScreen(
         } else ToolkitBottomSheet(
             title = record.name,
             dismiss = close,
-            subtitle = listOf(record.key, record.semester).filter(String::isNotBlank).joinToString(" · "),
+            subtitle = record.semester,
             footer = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { hiding = true }, modifier = Modifier.semantics { contentDescription = "隐藏记录" }) {
@@ -320,13 +320,14 @@ private fun GradesScreen(
                 GradeMetricTile("学分", display(record.credit, 1), Modifier.weight(1f))
             }
             val extraRows = buildList {
+                if (!record.kch.isNullOrBlank()) add("课程代码" to record.kch)
                 if (!record.bfzcj.isNullOrBlank() && record.bfzcj != record.cj) add("百分制成绩" to record.bfzcj)
                 if (!record.cjbz.isNullOrBlank()) add("备注" to record.cjbz)
             }
             if (extraRows.isNotEmpty()) {
                 SheetCard {
                     extraRows.forEachIndexed { index, (label, value) ->
-                        SheetInfoRow(label, value, divider = index > 0)
+                        SheetInfoRow(label, value, divider = index > 0, copyable = label == "课程代码")
                     }
                 }
             }
