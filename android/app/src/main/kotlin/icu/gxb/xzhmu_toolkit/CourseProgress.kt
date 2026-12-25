@@ -6,12 +6,17 @@ import java.time.temporal.ChronoUnit
 
 internal data class CourseSchedule(
     val name: String,
-    val firstClass: LocalDate,
-    val lastClassEnd: LocalDateTime,
-    val observership: ClosedRange<LocalDate>?,
-    private val sessionEnds: List<LocalDateTime>,
+    private val classes: List<CampusClass>,
 ) {
-    fun remainingSessions(now: LocalDateTime): Int = sessionEnds.count { it > now }
+    val firstClass = classes.first().date
+    val lastClassEnd = classes.last().ends
+    val lastSessionWeek = classes.last().session.week
+    val observership: ClosedRange<LocalDate>? = classes.filter { it.session.teachingType?.label == "见习" }
+        .let { visits -> visits.firstOrNull()?.let { it.date..visits.last().date } }
+
+    fun nextSessionWeek(now: LocalDateTime): Int? = classes.firstOrNull { it.ends > now }?.session?.week
+
+    fun remainingSessions(now: LocalDateTime): Int = classes.count { it.ends > now }
 
     fun daysUntilEnd(now: LocalDateTime): Long? =
         if (now < lastClassEnd) ChronoUnit.DAYS.between(now.toLocalDate(), lastClassEnd.toLocalDate()) else null
@@ -20,8 +25,19 @@ internal data class CourseSchedule(
 internal fun courseSchedules(term: TimetableTerm, sessions: List<ClassSession>): List<CourseSchedule> =
     sessions.distinctBy(ClassSession::semanticKey).groupBy(ClassSession::name).map { (name, rows) ->
         val classes = rows.map { CampusClass(term.id, term.dateFor(it.week, it.day), it) }
-        val observershipDates = classes.filter { it.session.teachingType?.label == "见习" }.map(CampusClass::date)
-        val observership = observershipDates.minOrNull()?.let { it..observershipDates.max() }
-        val sessionEnds = classes.map(CampusClass::ends)
-        CourseSchedule(name, classes.minOf(CampusClass::date), sessionEnds.max(), observership, sessionEnds)
+        CourseSchedule(name, classes.sortedBy(CampusClass::ends))
     }.sortedWith(compareBy(CourseSchedule::firstClass, CourseSchedule::name))
+
+internal enum class CourseFilter(val label: String) {
+    All("全部"), InProgress("进行中"), Observership("有见习"), Completed("已结课"),
+}
+
+internal fun List<CourseSchedule>.visibleCourses(now: LocalDateTime, filter: CourseFilter, byEnd: Boolean): List<CourseSchedule> {
+    val matches = when (filter) {
+        CourseFilter.All -> this
+        CourseFilter.InProgress -> filter { it.daysUntilEnd(now) != null }
+        CourseFilter.Observership -> filter { it.observership != null }
+        CourseFilter.Completed -> filter { it.daysUntilEnd(now) == null }
+    }
+    return if (byEnd) matches.sortedBy { it.daysUntilEnd(now) ?: Long.MAX_VALUE } else matches
+}

@@ -2,12 +2,16 @@ package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,7 +42,7 @@ class CourseProgressUiTest {
                 val termId = "course-progress-test"
                 val lecture = ClassSession("内科学", 2, 1, 1, 2)
                 val observership = TeachingType.values.single { it.label == "见习" }
-                val sessions = listOf(lecture, lecture.copy(week = 3, teachingType = observership)) +
+                val sessions = listOf(lecture, lecture.copy(week = 5, teachingType = observership)) +
                     List(8) { ClassSession("其他课程 ${it + 1}", 4, 1, 3, 4) }
                 runBlocking {
                     database.dao().putTerms(listOf(StoredTerm(termId, "课程进度测试学期", monday.toEpochDay(), 6, stamp)))
@@ -83,6 +87,26 @@ class CourseProgressUiTest {
                 captureReviewScreen("course-session-progress")
                 compose.onNodeWithContentDescription("关闭内科学").performClick()
                 entry.assertIsDisplayed()
+                entry.performClick()
+                val controls = hasAnyAncestor(hasTestTag("课程进度筛选"))
+                compose.onNode(hasText("已结课") and controls).performClick()
+                compose.onNodeWithText("没有符合条件的课程").assertIsDisplayed()
+                compose.onNode(hasText("有见习") and controls).performClick()
+                compose.onNodeWithTag("课程卡片 内科学").assertIsDisplayed()
+                compose.onNodeWithTag("课程卡片 其他课程 1").assertDoesNotExist()
+                compose.onNode(hasText("进行中") and controls).performClick()
+                compose.onNodeWithText("按结课倒计时").performClick()
+                val sorted = compose.onNodeWithTag("课程进度列表")
+                val earlier = compose.onNodeWithTag("课程卡片 其他课程 1")
+                earlier.assertIsDisplayed()
+                sorted.performScrollToKey("内科学")
+                compose.onNodeWithTag("课程卡片 内科学").assertIsDisplayed()
+                sorted.performScrollToIndex(0)
+                compose.onNodeWithText("按开课时间").performClick()
+                compose.onNodeWithTag("课程卡片 内科学").assertIsDisplayed()
+                compose.onNodeWithText("按结课倒计时").performClick()
+                compose.onNodeWithTag("课程卡片 其他课程 1").performClick()
+                compose.onNodeWithContentDescription("选择教学周，当前第 4 周").assertIsDisplayed()
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(before), replace = true) }
             }

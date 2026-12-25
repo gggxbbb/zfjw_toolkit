@@ -2,22 +2,31 @@ package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -36,7 +45,9 @@ internal fun rememberTimetableTime() = produceState(LocalDateTime.now(campusZone
 }
 
 @Composable
-internal fun CourseProgressScreen(data: ToolkitData?, termId: String, model: ToolkitModel, back: () -> Unit) {
+internal fun CourseProgressScreen(
+    data: ToolkitData?, termId: String, model: ToolkitModel, back: () -> Unit, onOpenWeek: (Int) -> Unit,
+) {
     val term = data?.terms?.firstOrNull { it.id == termId }
     var retry by remember { mutableIntStateOf(0) }
     val now by rememberTimetableTime()
@@ -60,7 +71,7 @@ internal fun CourseProgressScreen(data: ToolkitData?, termId: String, model: Too
                 item { Text("未找到该学期的课表") }
             }
             courses == null -> LoadState(padding, progress?.exceptionOrNull()?.let { it.message ?: "读取课程进度失败" }) { retry++ }
-            else -> CourseProgressList(padding, term, courses, now)
+            else -> CourseProgressList(padding, term, courses, now, onOpenWeek)
         }
     }
 }
@@ -68,7 +79,11 @@ internal fun CourseProgressScreen(data: ToolkitData?, termId: String, model: Too
 @Composable
 private fun CourseProgressList(
     padding: PaddingValues, term: TimetableTerm, courses: List<CourseSchedule>, now: LocalDateTime,
+    onOpenWeek: (Int) -> Unit,
 ) {
+    var filter by rememberSaveable(term.id) { mutableStateOf(CourseFilter.All) }
+    var byEnd by rememberSaveable(term.id) { mutableStateOf(false) }
+    val visible = remember(courses, filter, byEnd, now) { courses.visibleCourses(now, filter, byEnd) }
     Content(padding, maxWidth = 1120.dp, modifier = Modifier.testTag("课程进度列表")) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -77,16 +92,31 @@ private fun CourseProgressList(
                     SheetInfoRow("课程总数", "${courses.size} 门")
                     SheetInfoRow("有见习的课程", "${courses.count { it.observership != null }} 门", divider = true)
                 }
+                FlowRow(Modifier.fillMaxWidth().testTag("课程进度筛选"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (choice in CourseFilter.entries) {
+                        FilterChip(filter == choice, { filter = choice }, { Text(choice.label) })
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Sort, "排序", Modifier.align(Alignment.CenterVertically))
+                    FilterChip(!byEnd, { byEnd = false }, { Text("按开课时间") })
+                    FilterChip(byEnd, { byEnd = true }, { Text("按结课倒计时") })
+                }
             }
         }
-        items(courses, key = CourseSchedule::name) { course -> CourseCountdownCard(course, now) }
+        if (visible.isEmpty()) item { Text("没有符合条件的课程") }
+        items(visible, key = CourseSchedule::name) { course -> CourseCountdownCard(course, now, onOpenWeek) }
     }
 }
 
 @Composable
-private fun CourseCountdownCard(course: CourseSchedule, now: LocalDateTime) {
+private fun CourseCountdownCard(course: CourseSchedule, now: LocalDateTime, onOpenWeek: (Int) -> Unit) {
     val days = course.daysUntilEnd(now)
-    HomeCardSurface(modifier = Modifier.testTag("课程卡片 ${course.name}")) {
+    val week = course.nextSessionWeek(now) ?: course.lastSessionWeek
+    HomeCardSurface(
+        modifier = Modifier.testTag("课程卡片 ${course.name}").semantics { contentDescription = "定位至第 $week 周课表" },
+        onClick = { onOpenWeek(week) },
+    ) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

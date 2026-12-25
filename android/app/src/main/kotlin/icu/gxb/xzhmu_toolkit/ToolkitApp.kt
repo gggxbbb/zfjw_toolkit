@@ -210,7 +210,10 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                             arguments = listOf(navArgument("termId") { type = NavType.StringType }),
                         ) { item ->
                             val termId = checkNotNull(item.arguments?.read { getString("termId") })
-                            CourseProgressScreen(data, termId, model, back)
+                            CourseProgressScreen(data, termId, model, back) { week ->
+                                model.selectTimetableWeek(termId, week)
+                                back()
+                            }
                         }
                         composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
                         composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open, back) } }
