@@ -99,7 +99,7 @@ private fun GradesScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var failingOnly by rememberSaveable { mutableStateOf(false) }
     var sortByScore by rememberSaveable { mutableStateOf(false) }
-    val regularExpanded = rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
+    val regularExpanded = rememberSaveable { mutableStateOf(emptyMap<String, Boolean>()) }
     var plansExpanded by rememberSaveable { mutableStateOf(false) }
     var editGoals by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(stateSaver = gradeEntrySaver) { mutableStateOf<GradeListEntry?>(null) }
@@ -118,7 +118,7 @@ private fun GradesScreen(
     val matchingTerm = query.trim()
     val searching = matchingTerm.isNotEmpty() || failingOnly
     val filtering = searching || degreeOnly
-    val searchExpanded = rememberSaveable(matchingTerm, failingOnly, degreeOnly) { mutableStateOf(hashMapOf<String, Boolean>()) }
+    val searchExpanded = rememberSaveable(matchingTerm, failingOnly, degreeOnly) { mutableStateOf(emptyMap<String, Boolean>()) }
     var expanded by if (searching) searchExpanded else regularExpanded
     val records = remember(data.grades, stats.selectedAttemptIndices, degreeOnly, failingOnly, sortByScore, matchingTerm) {
         val grouped = data.grades.mapIndexedNotNull { index, record ->
@@ -246,7 +246,7 @@ private fun GradesScreen(
                     val rotation by animateFloatAsState(if (isExpanded) 180f else 0f, label = "学期展开箭头")
                     SheetCard {
                         Surface(
-                            onClick = { expanded = HashMap(expanded).apply { put(semester, !isExpanded) } },
+                            onClick = { expanded = expanded + (semester to !isExpanded) },
                             color = Color.Transparent,
                         ) {
                             Row(

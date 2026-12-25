@@ -176,7 +176,7 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
 
 @Composable
 internal fun GpaGoalsEditorSheet(data: ToolkitData, model: ToolkitModel, dismiss: () -> Unit) {
-    var values by rememberSaveable { mutableStateOf(Goal.entries.mapTo(ArrayList()) { display(data.goals.getValue(it)) }) }
+    var values by rememberSaveable { mutableStateOf(Goal.entries.map { display(data.goals.getValue(it)) }) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     EditorSheet("编辑 GPA 设置", dismiss, error, onSave = {
         val parsed = values.map { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() && v > 0 } }
@@ -188,8 +188,9 @@ internal fun GpaGoalsEditorSheet(data: ToolkitData, model: ToolkitModel, dismiss
         }
     }) {
         Goal.entries.forEachIndexed { index, goal ->
-            InputField(goal.label, values[index], { value -> values = ArrayList(values).apply { set(index, value) } },
-                KeyboardType.Decimal)
+            InputField(goal.label, values[index], { value ->
+                values = values.mapIndexed { position, previous -> if (position == index) value else previous }
+            }, KeyboardType.Decimal)
         }
     }
 }
