@@ -313,7 +313,7 @@ internal fun GradeEditor(row: GradeRow, data: ToolkitData, dismiss: () -> Unit, 
                             val current = CourseRecord(cj = input["cj"], bfzcj = input["bfzcj"])
                             current.gradePoint?.let { input["jd"] = display(it, 1) }
                         }
-                    }, if (key == "cj") KeyboardType.Text else KeyboardType.Decimal)
+                    }, keyboard = if (key == "cj") KeyboardType.Text else KeyboardType.Decimal)
                 }
                 if (manualPoint) TextButton(onClick = {
                     manualPoint = false
@@ -387,7 +387,7 @@ private fun PlanEditor(row: PlanRow, overrides: PlanOverrides, dismiss: () -> Un
                     InputField("课程名称", name, { name = it })
                     InputField("课程代码", code, { code = it })
                 }
-                InputField("学分", credits, { credits = it }, KeyboardType.Decimal)
+                InputField("学分", credits, { credits = it }, keyboard = KeyboardType.Decimal)
                 InputField("建议学年", year, { year = it })
                 InputField("建议学期", term, { term = it })
                 DegreeSwitch(degree) { degree = it }
@@ -417,7 +417,7 @@ private fun PlanInfoEditor(data: ToolkitData, dismiss: () -> Unit, save: (PlanOv
         }
     }) {
         InputField("培养方案名称", name, { name = it })
-        InputField("毕业学分", credits, { credits = it }, KeyboardType.Decimal)
+        InputField("毕业学分", credits, { credits = it }, keyboard = KeyboardType.Decimal)
         if (data.planOverrides.programName != null || data.planOverrides.graduationCredits != null) {
             TextButton(onClick = { save(data.planOverrides.copy(programName = null, graduationCredits = null)) }) { Text("恢复原始计划信息") }
         }

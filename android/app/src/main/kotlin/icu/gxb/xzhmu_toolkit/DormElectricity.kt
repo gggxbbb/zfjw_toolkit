@@ -1267,8 +1267,10 @@ internal fun DormElectricitySettingsScreen(
                 item("warnings") {
                     ToolkitCard {
                         IconLine(Icons.Rounded.NotificationsActive, "低电量预警")
-                        InputField("低电量提醒阈值（度，0 为关闭）", kwhInput, { kwhInput = it; thresholdError = null }, KeyboardType.Decimal)
-                        InputField("可用时间提醒阈值（天，0 为关闭）", daysInput, { daysInput = it; thresholdError = null }, KeyboardType.Decimal)
+                        InputField("低电量提醒阈值（度，0 为关闭）", kwhInput, { kwhInput = it; thresholdError = null },
+                            keyboard = KeyboardType.Decimal)
+                        InputField("可用时间提醒阈值（天，0 为关闭）", daysInput, { daysInput = it; thresholdError = null },
+                            keyboard = KeyboardType.Decimal)
                         thresholdError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                         Button(enabled = !loading, onClick = {
                             val kwh = kwhInput.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }

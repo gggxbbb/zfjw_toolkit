@@ -197,7 +197,7 @@ internal fun GpaGoalsEditorSheet(data: ToolkitData, model: ToolkitModel, dismiss
         Goal.entries.forEachIndexed { index, goal ->
             InputField(goal.label, values[index], { value ->
                 values = values.mapIndexed { position, previous -> if (position == index) value else previous }
-            }, KeyboardType.Decimal)
+            }, keyboard = KeyboardType.Decimal)
         }
     }
 }

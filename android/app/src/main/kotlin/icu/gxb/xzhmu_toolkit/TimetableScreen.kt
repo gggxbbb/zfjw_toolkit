@@ -1105,7 +1105,7 @@ internal fun TermSettingsDialog(
                     }, label = { Text(label) })
                 }
             }
-            InputField("学期总周数", value, { value = it }, KeyboardType.Number, error)
+            InputField("学期总周数", value, { value = it }, keyboard = KeyboardType.Number, error = error)
         }
     }
 }

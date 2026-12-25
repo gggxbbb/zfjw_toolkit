@@ -291,12 +291,12 @@ internal fun InputField(
     label: String,
     value: String,
     change: (String) -> Unit,
+    modifier: Modifier = Modifier,
     keyboard: KeyboardType = KeyboardType.Text,
     error: String? = null,
     leadingIcon: ImageVector? = null,
     clearable: Boolean = true,
     imeAction: ImeAction = ImeAction.Default,
-    modifier: Modifier = Modifier,
     onImeAction: (() -> Unit)? = null,
 ) {
     OutlinedTextField(
