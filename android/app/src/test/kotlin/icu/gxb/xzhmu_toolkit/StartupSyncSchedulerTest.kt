@@ -9,6 +9,24 @@ class StartupSyncSchedulerTest {
     private val now = 1_795_934_503L
 
     @Test
+    fun manualRefreshRespectsSessionAndConnectivityRegardlessOfAutomaticSchedule() {
+        fun decision(
+            settings: SyncPreferences = SyncPreferences(), network: SyncEnvironment = available,
+            session: SessionHealth = SessionHealth.Valid, foreground: Int = 0, running: Boolean = false,
+        ) = manualSyncDecision(settings, network, session, foreground, running)
+
+        assertEquals(ManualSyncDecision.Start, decision())
+        assertEquals(ManualSyncDecision.Start, decision(enabled.copy(lastSilentAt = now)))
+        assertEquals(ManualSyncDecision.Start, decision(network = available.copy(wifi = false), session = SessionHealth.Unknown))
+        assertEquals(ManualSyncDecision.SignIn, decision(network = available.copy(hasCookie = false)))
+        assertEquals(ManualSyncDecision.SignIn, decision(session = SessionHealth.Expired))
+        assertEquals(ManualSyncDecision.Offline, decision(network = available.copy(connected = false)))
+        assertEquals(ManualSyncDecision.WifiRequired, decision(enabled, available.copy(wifi = false)))
+        assertEquals(ManualSyncDecision.Busy, decision(foreground = 1))
+        assertEquals(ManualSyncDecision.Busy, decision(running = true))
+    }
+
+    @Test
     fun skipsMissingCookiesAndUnsuitableNetworks() {
         assertEquals(StartupSyncDecision.NoCookie,
             StartupSyncScheduler().decide(enabled, available.copy(hasCookie = false), now, 0))

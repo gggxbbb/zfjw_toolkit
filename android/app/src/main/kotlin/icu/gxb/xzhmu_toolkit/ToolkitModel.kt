@@ -45,8 +45,20 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
         timetableRequest++
     }
 
-    var backgroundSync by mutableStateOf(BackgroundSyncState())
+    var syncNoticeDismissed by mutableStateOf(false)
         private set
+    private var syncState by mutableStateOf(BackgroundSyncState())
+    var backgroundSync: BackgroundSyncState
+        get() = syncState
+        private set(value) {
+            if (value.status != syncState.status) syncNoticeDismissed = false
+            syncState = value
+        }
+
+    fun dismissSyncNotice() {
+        syncNoticeDismissed = true
+    }
+
     private val dataAccess = Mutex()
     var dormRefreshing by mutableStateOf(false)
         private set
@@ -61,18 +73,64 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
 
     private fun planStartupSync(environment: SyncEnvironment): StartupSyncDecision {
         val settings = data?.syncPreferences ?: return StartupSyncDecision.NothingDue
-        val pendingRecovery = backgroundSync.status == SyncIndicatorStatus.PartialOrFailed ||
-            backgroundSync.status == SyncIndicatorStatus.NeedsAuth
         return startupSyncScheduler.decide(settings, environment, Instant.now().epochSecond, elapsedMillis()).also {
-            backgroundSync = when (it) {
-                StartupSyncDecision.NoCookie -> backgroundSync.copy(
-                    status = if (pendingRecovery) backgroundSync.status else SyncIndicatorStatus.Idle,
-                    session = if (backgroundSync.session == SessionHealth.Expired) SessionHealth.Expired else SessionHealth.NotSignedIn,
-                )
-                StartupSyncDecision.Offline -> if (pendingRecovery) backgroundSync else backgroundSync.copy(status = SyncIndicatorStatus.Offline)
-                else -> backgroundSync
+            when (it) {
+                StartupSyncDecision.NoCookie -> requireSignIn()
+                StartupSyncDecision.Offline -> showNetworkIssue(environment.connected)
+                else -> Unit
             }
         }
+    }
+
+    private fun requireSignIn() {
+        val expired = backgroundSync.session == SessionHealth.Expired || backgroundSync.session == SessionHealth.Valid
+        backgroundSync = backgroundSync.copy(
+            status = when {
+                expired -> SyncIndicatorStatus.NeedsAuth
+                backgroundSync.status.hasNotice -> backgroundSync.status
+                else -> SyncIndicatorStatus.Idle
+            },
+            session = if (expired) SessionHealth.Expired else SessionHealth.NotSignedIn,
+            networkHint = null,
+        )
+    }
+
+    private fun showNetworkIssue(connected: Boolean) {
+        backgroundSync = backgroundSync.copy(
+            status = if (backgroundSync.status.hasNotice) backgroundSync.status else SyncIndicatorStatus.Offline,
+            networkHint = if (connected) "已启用仅限 Wi-Fi，请连接 Wi-Fi 后重试。" else "当前网络不可用，请检查网络连接后重试。",
+        )
+    }
+
+    private suspend fun readSyncEnvironment(settings: SyncPreferences): SyncEnvironment? {
+        val previous = backgroundSync
+        return try {
+            withContext(Dispatchers.IO) { SyncEnvironment.read(application, settings.wifiOnly) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            logWarning("Toolkit", "检查教务登录和网络状态失败", error)
+            if (canStartBackgroundSync() && backgroundSync === previous && data?.syncPreferences == settings) {
+                recordCaptureFailure(listOf("无法检查登录和网络状态，请重新打开应用后重试"))
+            }
+            null
+        }
+    }
+
+    suspend fun refreshAcademicNow(): ManualSyncDecision {
+        if (!canStartBackgroundSync()) return ManualSyncDecision.Busy
+        val settings = data?.syncPreferences ?: return ManualSyncDecision.Busy
+        val stateBeforeCheck = backgroundSync
+        val environment = readSyncEnvironment(settings) ?: return ManualSyncDecision.CheckFailed
+        if (backgroundSync !== stateBeforeCheck || data?.syncPreferences != settings) return ManualSyncDecision.Busy
+        val decision = manualSyncDecision(settings, environment, backgroundSync.session, foregroundCaptures, backgroundJob?.isActive == true)
+        when (decision) {
+            ManualSyncDecision.Start -> startBackgroundSync(CapturePurpose.DataSync)
+            ManualSyncDecision.SignIn -> requireSignIn()
+            ManualSyncDecision.Offline, ManualSyncDecision.WifiRequired -> showNetworkIssue(environment.connected)
+            ManualSyncDecision.Busy, ManualSyncDecision.CheckFailed -> Unit
+        }
+        return decision
     }
 
     suspend fun checkBackgroundOnForeground() {
@@ -80,18 +138,23 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
         val settings = data?.syncPreferences ?: return
         if (!settings.autoOnLaunch && !settings.keepSessionAlive) return
         val stateBeforeCheck = backgroundSync
-        val environment = withContext(Dispatchers.IO) { SyncEnvironment.read(application, settings.wifiOnly) }
-        if (!canStartBackgroundSync() || backgroundSync !== stateBeforeCheck) return
+        val environment = readSyncEnvironment(settings) ?: return
+        if (!canStartBackgroundSync() || backgroundSync !== stateBeforeCheck || data?.syncPreferences != settings) return
         val purpose = when (planStartupSync(environment)) {
             StartupSyncDecision.DataSync -> CapturePurpose.DataSync
             StartupSyncDecision.SessionKeepAlive -> CapturePurpose.SessionKeepAlive
             else -> return
         }
+        startBackgroundSync(purpose)
+    }
+
+    private fun startBackgroundSync(purpose: CapturePurpose) {
         val capturing = purpose == CapturePurpose.DataSync
         val previousModules = backgroundSync.modules
         val unresolved = if (!capturing && backgroundSync.status == SyncIndicatorStatus.PartialOrFailed) backgroundSync.issues else emptyList()
         backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
-            issues = unresolved, modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
+            networkHint = null, issues = unresolved,
+            modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
         val runner = HeadlessCapture(application, purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues ->
             startOnlineSave(batch, issues)
         }
@@ -124,9 +187,10 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
                     modules = if (capturing) backgroundSync.modules else previousModules,
                     issues = issues,
                 )
-                if (status == SyncIndicatorStatus.UpToDate) {
+                if (status == SyncIndicatorStatus.UpToDate) viewModelScope.launch {
+                    val completed = backgroundSync
                     delay(2_000)
-                    if (backgroundSync.status == status) backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.Idle)
+                    if (backgroundSync === completed) backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.Idle)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -230,6 +294,7 @@ internal class ToolkitModel(private val application: ToolkitApplication) : Platf
                 }
             },
             issues = unresolved.distinct(),
+            networkHint = null,
         )
     }
 

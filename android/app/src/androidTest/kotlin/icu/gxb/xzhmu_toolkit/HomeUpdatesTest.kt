@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -20,6 +21,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -67,7 +71,7 @@ class HomeUpdatesTest {
                     compose.activity.setContent {
                         ToolkitTheme {
                             CompositionLocalProvider(LocalSnackbar provides remember { SnackbarHostState() }) {
-                                HomeScreenContent(data, model, now.value) { destination = it }
+                                HomeScreenContent(data, model, now.value, { destination = Destination.SyncProgress }) { destination = it }
                             }
                         }
                     }
@@ -191,6 +195,15 @@ class HomeUpdatesTest {
                 compose.runOnUiThread { ViewModelProvider(compose.activity)[ToolkitModel::class.java].refresh() }
                 val home = compose.onNodeWithTag("首页内容")
                 val acknowledge = compose.onNodeWithText("我知道了")
+                home.performScrollToKey(HomeCard.Updates.name)
+                val scroll = home.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                val before = compose.runOnIdle { scroll.value() }
+                if (before > 0f) {
+                    home.performTouchInput { swipeDown(startY = height * 0.25f, endY = height * 0.45f, durationMillis = 500) }
+                    assertTrue(compose.runOnIdle { scroll.value() } < before)
+                    compose.onNodeWithText("教务数据同步").assertDoesNotExist()
+                }
+                home.performScrollToKey(HomeCard.Updates.name)
                 home.performScrollToNode(hasText("我知道了"))
                 acknowledge.assertIsDisplayed()
                 captureReviewScreen("home-updates-acknowledgment")

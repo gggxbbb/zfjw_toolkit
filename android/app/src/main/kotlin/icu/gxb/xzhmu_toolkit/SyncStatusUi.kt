@@ -14,11 +14,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,9 +83,33 @@ internal fun SyncStatusButton(model: ToolkitModel, show: () -> Unit) {
             SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession ->
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             SyncIndicatorStatus.UpToDate -> Icon(Icons.Rounded.Check, null, tint = status.meaning.colors().accent)
-            SyncIndicatorStatus.NeedsAuth -> Icon(Icons.Rounded.Lock, null, tint = status.meaning.colors().onContainer)
-            SyncIndicatorStatus.PartialOrFailed -> Icon(Icons.Rounded.ErrorOutline, null, tint = status.meaning.colors().accent)
+            SyncIndicatorStatus.NeedsAuth, SyncIndicatorStatus.PartialOrFailed -> {
+                val color = status.meaning.colors().accent
+                BadgedBox(badge = { Badge(Modifier.testTag("教务同步异常角标"), containerColor = color) }) {
+                    Icon(if (status == SyncIndicatorStatus.NeedsAuth) Icons.Rounded.Lock else Icons.Rounded.ErrorOutline,
+                        contentDescription = null, tint = color)
+                }
+            }
             else -> Icon(Icons.Rounded.Sync, null)
+        }
+    }
+}
+
+@Composable
+internal fun SyncNotice(status: SyncIndicatorStatus, signIn: () -> Unit, showSync: () -> Unit, dismiss: () -> Unit) {
+    val expired = status == SyncIndicatorStatus.NeedsAuth
+    val colors = status.meaning.colors()
+    Surface(shape = MaterialTheme.shapes.medium, color = colors.container, contentColor = colors.onContainer) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(if (expired) "数字徐医登录已过期，离线数据仍可查看" else "部分教务数据同步失败",
+                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = if (expired) signIn else showSync, enabled = !LocalBusy.current,
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.onContainer)) {
+                Text(if (expired) "去登录" else "查看")
+            }
+            IconButton(onClick = dismiss) { Icon(Icons.Rounded.Close, "关闭同步提示", Modifier.size(18.dp)) }
         }
     }
 }
@@ -135,7 +164,10 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
                 Text("设置开学日期")
             }
         }
-        val idle = state.status !in setOf(SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession)
+        state.networkHint?.let { hint ->
+            SheetNoticeBox(Meaning.Neutral) { Text(hint, style = MaterialTheme.typography.bodyMedium) }
+        }
+        val idle = !state.status.refreshing
         SheetCard {
             state.modules.forEachIndexed { index, module ->
                 val saved = checks[module.kind]
@@ -177,11 +209,6 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
             }
         }
         TextButton(onClick = { history = true }, modifier = Modifier.fillMaxWidth()) { Text("查看历史更新记录") }
-        if (state.status == SyncIndicatorStatus.Offline) {
-            SheetNoticeBox(Meaning.Neutral) {
-                Text("当前网络未满足后台联网条件。", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
         if (state.issues.isNotEmpty()) {
             SheetNoticeBox(Meaning.Danger) {
                 state.issues.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }

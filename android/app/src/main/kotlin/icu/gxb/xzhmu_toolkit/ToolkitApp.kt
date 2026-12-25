@@ -189,7 +189,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                                 ToolkitScreen(homeDateTitle(today), titleContent = { HomeDateHeading(today, null) }) { padding ->
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
-                            } else renderRoot { HomeScreen(data, model, open) }
+                            } else renderRoot { HomeScreen(data, model, showSync, open) }
                         }
                         composable(Destination.Grades.name) { data?.let { renderRoot { AcademicScreen(it, model, open, showHiddenGrades) } } }
                         composable(Destination.Timetable.name) {

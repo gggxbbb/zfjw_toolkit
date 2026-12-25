@@ -12,6 +12,8 @@ internal data class SyncPreferences(
 )
 
 internal enum class SyncIndicatorStatus { Idle, RefreshingSession, SyncingData, UpToDate, NeedsAuth, PartialOrFailed, Offline }
+internal val SyncIndicatorStatus.hasNotice get() = this == SyncIndicatorStatus.NeedsAuth || this == SyncIndicatorStatus.PartialOrFailed
+internal val SyncIndicatorStatus.refreshing get() = this == SyncIndicatorStatus.SyncingData || this == SyncIndicatorStatus.RefreshingSession
 internal enum class SessionHealth { Unknown, NotSignedIn, Valid, Expired }
 
 internal data class ModuleSyncState(
@@ -28,12 +30,26 @@ internal data class BackgroundSyncState(
     val lastSuccessAt: Long? = null,
     val sessionCheckedAt: Long? = null,
     val issues: List<String> = emptyList(),
+    val networkHint: String? = null,
 )
 
 internal enum class StartupSyncDecision { NoCookie, Offline, NothingDue, DataSync, SessionKeepAlive }
 
 internal data class SyncEnvironment(val hasCookie: Boolean, val connected: Boolean, val wifi: Boolean) {
     companion object
+}
+
+internal enum class ManualSyncDecision { Start, Busy, SignIn, Offline, WifiRequired, CheckFailed }
+
+internal fun manualSyncDecision(
+    preferences: SyncPreferences, environment: SyncEnvironment, session: SessionHealth,
+    foregroundCaptures: Int, backgroundRunning: Boolean,
+): ManualSyncDecision = when {
+    foregroundCaptures > 0 || backgroundRunning -> ManualSyncDecision.Busy
+    !environment.hasCookie || session == SessionHealth.Expired -> ManualSyncDecision.SignIn
+    !environment.connected -> ManualSyncDecision.Offline
+    preferences.wifiOnly && !environment.wifi -> ManualSyncDecision.WifiRequired
+    else -> ManualSyncDecision.Start
 }
 
 internal class StartupSyncScheduler {

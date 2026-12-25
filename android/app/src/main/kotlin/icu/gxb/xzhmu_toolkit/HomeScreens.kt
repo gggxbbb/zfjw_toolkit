@@ -49,12 +49,14 @@ import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,11 +69,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.Duration
@@ -125,18 +129,20 @@ private fun relativeDate(date: LocalDateTime, today: LocalDate): String {
 }
 
 @Composable
-internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, open: (Destination) -> Unit) {
+internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, showSync: () -> Unit, open: (Destination) -> Unit) {
     val now by produceState(LocalDateTime.now(campusZone)) {
         while (true) {
             delay(15_000)
             value = LocalDateTime.now(campusZone)
         }
     }
-    HomeScreenContent(data, model, now, open)
+    HomeScreenContent(data, model, now, showSync, open)
 }
 
 @Composable
-internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: LocalDateTime, open: (Destination) -> Unit) {
+internal fun HomeScreenContent(
+    data: ToolkitData, model: ToolkitModel, now: LocalDateTime, showSync: () -> Unit, open: (Destination) -> Unit,
+) {
     val today = now.toLocalDate()
     val term = data.terms.homeTermAt(today)
     val relevantTerms = remember(data.terms, today) {
@@ -185,8 +191,9 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
         signal.usageChange?.increased == true, priorityExam, updates.isNotEmpty(), data.pendingTimetables.isNotEmpty(),
         hasAppUpdate = visibleUpdate != null)
     val grid = rememberLazyGridState()
-    val keepTop = remember(cards.first()) { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 }
-    LaunchedEffect(cards.first()) {
+    val notice = model.backgroundSync.status.takeIf { it.hasNotice && !model.syncNoticeDismissed }
+    val keepTop = remember(cards.first(), notice) { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 }
+    LaunchedEffect(cards.first(), notice) {
         if (keepTop) grid.requestScrollToItem(0)
     }
     val showCourse: (CampusClass) -> Unit = { selection = HomeDetail.Course(it, classChanges[it].orEmpty()) }
@@ -201,17 +208,27 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
         open(Destination.Timetable)
     }
     val homeCanvas = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
+    val scope = rememberCoroutineScope()
     ToolkitScreen(
         title = homeDateTitle(today),
         titleContent = { HomeDateHeading(today, term?.weekAt(today)) },
         containerColor = homeCanvas,
     ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
-            val wide = maxWidth >= 840.dp
+        HomeRefreshBox(padding, model.dormRefreshing, model.backgroundSync.status, onRefresh = {
+            if (dormSnapshot.configured) model.refreshDormElectricityNow()
+            scope.launch {
+                val decision = model.refreshAcademicNow()
+                if (!dormSnapshot.configured && !model.dormRefreshing && !model.backgroundSync.status.refreshing &&
+                    decision != ManualSyncDecision.Start && decision != ManualSyncDecision.Busy) showSync()
+            }
+        }) { wide ->
             LazyVerticalGrid(columns = GridCells.Fixed(if (wide) 2 else 1), state = grid,
                 modifier = Modifier.widthIn(max = 1120.dp).fillMaxWidth().testTag("首页内容"),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = maxOf(24.dp, LocalDockSpacing.current)),
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (notice != null) item(key = "sync-notice", span = { GridItemSpan(maxLineSpan) }) {
+                    SyncNotice(notice, { open(Destination.SyncLogin) }, showSync, model::dismissSyncNotice)
+                }
                 itemsIndexed(cards, key = { _, card -> card.name },
                     span = { index, _ -> GridItemSpan(if (index == 0) maxLineSpan else 1) }) { index, card ->
                     val focused = index == 0
@@ -263,6 +280,23 @@ internal fun HomeScreenContent(data: ToolkitData, model: ToolkitModel, now: Loca
         TermSettingsDialog(null, pending.sessions.lastWeek(), pending.sessions.lastWeek(), { configure = null }) { monday, weeks ->
             model.update({ configurePendingTerm(pending.term, monday, weeks) }) { configure = null }
         }
+    }
+}
+
+@Composable
+internal fun HomeRefreshBox(
+    padding: PaddingValues, dormRefreshing: Boolean, syncStatus: SyncIndicatorStatus, onRefresh: () -> Unit,
+    content: @Composable (wide: Boolean) -> Unit,
+) {
+    val refreshing = dormRefreshing || syncStatus.refreshing
+    BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+        val wide = maxWidth >= 840.dp
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            modifier = Modifier.fillMaxSize().semantics { if (refreshing) stateDescription = "正在刷新首页" },
+            contentAlignment = Alignment.TopCenter,
+            onRefresh = onRefresh,
+        ) { content(wide) }
     }
 }
 

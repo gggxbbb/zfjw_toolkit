@@ -11,6 +11,14 @@ class HomeAgendaTest {
     private val terms = listOf(nextTerm, term)
 
     @Test
+    fun displaysOnlyRecoverableSyncNoticesAndTracksActiveRefreshes() {
+        assertEquals(listOf(SyncIndicatorStatus.NeedsAuth, SyncIndicatorStatus.PartialOrFailed),
+            SyncIndicatorStatus.entries.filter { it.hasNotice })
+        assertEquals(listOf(SyncIndicatorStatus.RefreshingSession, SyncIndicatorStatus.SyncingData),
+            SyncIndicatorStatus.entries.filter { it.refreshing })
+    }
+
+    @Test
     fun switchesAtClassEndAndKeepsKnownFreeDaysSeparateFromMissingSchedules() {
         val first = CampusClass(term.id, monday, ClassSession("解剖学", 1, 1, 1, 2))
         val thursday = CampusClass(term.id, monday.plusDays(3), ClassSession("生理学", 1, 4, 11, 12))

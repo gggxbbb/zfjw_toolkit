@@ -1,5 +1,9 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
@@ -7,6 +11,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,6 +22,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +46,95 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SyncStatusUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun showsTheRefreshIndicatorUntilBothTasksFinish() {
+        val status = mutableStateOf(SyncIndicatorStatus.Idle)
+        val electricity = mutableStateOf(false)
+        val today = LocalDate.now(campusZone)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ToolkitTheme {
+                    HomeRefreshBox(PaddingValues(), electricity.value, status.value,
+                        onRefresh = { throw AssertionError("任务状态变化不应发起下拉刷新") }) {
+                        HomeDateHeading(today, null)
+                    }
+                }
+            }
+        }
+        val label = compose.onNode(hasStateDescription("正在刷新首页"))
+        val spinner = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+        label.assertDoesNotExist()
+        compose.runOnIdle { status.value = SyncIndicatorStatus.SyncingData }
+        label.assertIsDisplayed()
+        spinner.assertIsDisplayed()
+        compose.runOnIdle { electricity.value = true }
+        compose.runOnIdle { status.value = SyncIndicatorStatus.UpToDate }
+        label.assertIsDisplayed()
+        spinner.assertIsDisplayed()
+        compose.runOnIdle { electricity.value = false }
+        label.assertDoesNotExist()
+        spinner.assertDoesNotExist()
+    }
+
+    @Test
+    fun pullsToRefreshWithoutCredentialsAndResetsDismissedNotices() = withElectricityPrefs {
+        withStore { _, model ->
+            assertFalse("下拉登录提示测试需要未登录的设备", SyncEnvironment.read(compose.activity).hasCookie)
+            fun pull() {
+                compose.onNodeWithTag("首页内容").performTouchInput {
+                    swipeDown(startY = height * 0.08f, endY = height * 0.82f, durationMillis = 480)
+                }
+                waitFor("教务数据同步")
+            }
+            fun closeStatus() = compose.onNodeWithContentDescription("关闭教务数据同步").performClick()
+            fun failExam() = compose.runOnIdle { model.recordCaptureFailure(listOf("考表：学校暂未返回完整数据")) }
+            val failure = "部分教务数据同步失败"
+            val expired = "数字徐医登录已过期，离线数据仍可查看"
+            val dismiss = "关闭同步提示"
+            pull()
+            compose.onNodeWithText("尚未登录数字徐医，可开始首次同步").assertIsDisplayed()
+            closeStatus()
+            runBlocking(Dispatchers.Main) {
+                model.enterForegroundCapture()
+                try {
+                    assertEquals(ManualSyncDecision.Busy, model.refreshAcademicNow())
+                } finally {
+                    model.leaveForegroundCapture()
+                }
+            }
+            failExam()
+            waitFor(failure)
+            compose.onNodeWithTag("教务同步异常角标", useUnmergedTree = true).assertIsDisplayed()
+            captureReviewScreen("home-sync-failure")
+            compose.onNodeWithText("查看").performClick()
+            compose.onNodeWithText("重试同步").assertIsDisplayed()
+            closeStatus()
+            compose.onNodeWithContentDescription(dismiss).performClick()
+            failExam()
+            compose.onNodeWithText(failure).assertDoesNotExist()
+            compose.onNodeWithTag("教务同步异常角标", useUnmergedTree = true).assertIsDisplayed()
+            runBlocking(Dispatchers.Main) {
+                model.startOnlineSave(CaptureBatch(exams = ExamCapture("notice", "测试学期", emptyList())), emptyList()).await()
+            }
+            compose.onNodeWithTag("教务同步异常角标", useUnmergedTree = true).assertDoesNotExist()
+            failExam()
+            compose.onNodeWithText(failure).assertIsDisplayed()
+            compose.onNodeWithContentDescription(dismiss).performClick()
+            pull()
+            compose.onNodeWithText("去登录数字徐医").assertIsDisplayed()
+            closeStatus()
+            compose.onNodeWithText(expired).assertIsDisplayed()
+            compose.onNodeWithText("去登录").assertHasClickAction()
+            compose.onNodeWithContentDescription("数字徐医登录已过期，点击处理").assertIsDisplayed()
+            captureReviewScreen("home-sync-expired")
+            compose.onNodeWithContentDescription(dismiss).performClick()
+            compose.onNodeWithText(expired).assertDoesNotExist()
+            compose.onNodeWithContentDescription("成绩").performClick()
+            compose.onNodeWithContentDescription("首页").performClick()
+            compose.onNodeWithText(expired).assertDoesNotExist()
+        }
+    }
 
     @Test
     fun showsSyncSavedMessageAboveFloatingNavigation() {
