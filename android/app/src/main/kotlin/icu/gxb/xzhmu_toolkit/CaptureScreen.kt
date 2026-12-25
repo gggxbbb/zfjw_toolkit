@@ -28,14 +28,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pending
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,7 +48,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,8 +68,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 
 
-private enum class BrowserStage { Idle, Fetching, Probing, Portal, Review, Failed }
-
 internal class CampusCapture(
     private val context: Context,
     private val queue: List<CaptureKind>,
@@ -77,8 +78,8 @@ internal class CampusCapture(
     private val onFailure: ((List<String>) -> Unit)? = null,
 ) {
     private val headless get() = purpose != CapturePurpose.Foreground
-    private var position = 0
-    private var stage = BrowserStage.Idle
+    val modules = CaptureQueue(queue, purpose)
+    private var stage by modules::stage
     private var portalOpened = false
     private var desktopPortal = false
     private var manualPortal = false
@@ -88,8 +89,9 @@ internal class CampusCapture(
     private val webViews = mutableListOf<WebView>()
     private var batch = CaptureBatch()
     val issues = mutableListOf<String>()
-    private val steps = mutableStateMapOf<CaptureKind, SyncStep>()
-    var inProgress by mutableStateOf(false)
+    var canGoBack by mutableStateOf(false)
+        private set
+    var inProgress by modules::inProgress
         private set
     var progressId by mutableStateOf(0)
         private set
@@ -108,10 +110,32 @@ internal class CampusCapture(
     var sessionCheckFinished by mutableStateOf(false)
         private set
 
-    private val current get() = queue.getOrNull(position)
+    private val current get() = modules.current
     val timeoutMillis get() = if (stage == BrowserStage.Portal && desktopPortal) 20_000L else 60_000L
 
-    fun progress(kind: CaptureKind) = steps[kind] ?: if (kind in queue) SyncStep.Pending else SyncStep.Skipped
+    fun progress(kind: CaptureKind) = modules.progress(kind)
+
+    fun goBack() {
+        val web = active ?: return
+        if (interactive && web.canGoBack()) web.goBack()
+    }
+
+    fun reload() {
+        val web = active ?: return
+        if (!interactive) return
+        if (stage == BrowserStage.Fetching && Uri.parse(web.url.orEmpty()).path == current?.path) {
+            injected = false
+            modules.fetch(elapsedMillis())
+            busy("正在同步${checkNotNull(current).label}…")
+        }
+        web.reload()
+    }
+
+    fun skipCurrent(request: ModuleWait? = modules.skipCandidate) {
+        if (request == null || !modules.canSkip(request, elapsedMillis())) return
+        active?.stopLoading()
+        skip("已手动跳过")
+    }
 
     fun createView(startWithPortal: Boolean): FrameLayout = object : FrameLayout(context) {
         override fun onInterceptTouchEvent(event: MotionEvent) = !interactive || super.onInterceptTouchEvent(event)
@@ -137,10 +161,9 @@ internal class CampusCapture(
 
     fun start() {
         if (active == null) return
-        position = 0
+        modules.reset()
         batch = CaptureBatch()
         issues.clear()
-        steps.clear()
         portalOpened = false
         result = null
         failure = null
@@ -154,10 +177,7 @@ internal class CampusCapture(
 
     fun signIn() {
         if (active == null) return
-        if (position >= queue.size) {
-            position = 0
-            steps.clear()
-        }
+        if (current == null) modules.reset()
         failure = null
         result = null
         openPortal()
@@ -166,9 +186,8 @@ internal class CampusCapture(
     fun importGrades(records: List<CourseRecord>) {
         active?.stopLoading()
         batch = CaptureBatch(grades = records, gradeSource = "file")
-        position = queue.size
+        modules.importGrades()
         issues.clear()
-        steps[CaptureKind.Grades] = SyncStep.Complete
         finish()
     }
 
@@ -192,6 +211,9 @@ internal class CampusCapture(
             onOnlineResult?.invoke(batch, issues.toList())
         }
         stage = BrowserStage.Idle
+        inProgress = false
+        interactive = false
+        canGoBack = false
         frame?.removeAllViews()
         for (web in webViews) {
             web.stopLoading()
@@ -208,9 +230,8 @@ internal class CampusCapture(
             finish()
             return
         }
-        stage = BrowserStage.Fetching
+        modules.fetch(elapsedMillis())
         injected = false
-        steps[next] = SyncStep.Active
         busy("正在同步${next.label}…")
         active?.loadUrl(next.url)
     }
@@ -258,17 +279,15 @@ internal class CampusCapture(
     }
 
     private fun skip(reason: String) {
-        current?.let {
-            steps[it] = SyncStep.Skipped
-            issues.add("${it.label}：$reason")
-        }
-        position++
+        val target = current ?: return
+        issues.add("${target.label}：$reason")
+        modules.advance(SyncStep.Skipped)
         fetch()
     }
 
     private fun fail(reason: String) {
-        queue.drop(position).forEach {
-            steps[it] = SyncStep.Skipped
+        modules.skipRemaining()
+        queue.drop(modules.position).forEach {
             issues.add("${it.label}：$reason")
         }
         if (!batch.isEmpty) {
@@ -292,11 +311,11 @@ internal class CampusCapture(
     private fun stopForAuthentication() {
         if (stage == BrowserStage.Idle || stage == BrowserStage.Failed) return
         stage = BrowserStage.Failed
-        queue.drop(position).forEach { steps[it] = SyncStep.Skipped }
+        modules.skipRemaining()
         inProgress = false
         needsAuth = true
         if (!batch.isEmpty) {
-            queue.drop(position).forEach { issues.add("${it.label}：需要重新登录数字徐医") }
+            queue.drop(modules.position).forEach { issues.add("${it.label}：需要重新登录数字徐医") }
             publishResult()
         }
         sessionVerified = false
@@ -308,7 +327,7 @@ internal class CampusCapture(
         inProgress = false
         interactive = false
         if (batch.isEmpty) {
-            fail(issues.firstOrNull() ?: "学校暂未返回可用数据")
+            fail(issues.firstOrNull { "超时" in it } ?: issues.firstOrNull() ?: "学校暂未返回可用数据")
             return
         }
         publishResult()
@@ -325,6 +344,7 @@ internal class CampusCapture(
             parent.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         active = web
+        canGoBack = web.canGoBack()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -370,6 +390,7 @@ internal class CampusCapture(
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 val uri = Uri.parse(url)
                 if (view != active || stopAtAuthentication(uri)) return
+                canGoBack = view.canGoBack()
                 if (stage == BrowserStage.Portal && uri.host == authHost) {
                     interactive = true
                     inProgress = false
@@ -377,19 +398,37 @@ internal class CampusCapture(
                 }
             }
 
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                if (view == active) canGoBack = view.canGoBack()
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
-                if (view == active && url == view.url) pageFinished(view, Uri.parse(url))
+                if (view != active || url != view.url) return
+                canGoBack = view.canGoBack()
+                pageFinished(view, Uri.parse(url))
+            }
+
+            private fun acceptsError(view: WebView, request: WebResourceRequest): Boolean {
+                if (view != active || !request.isForMainFrame) return false
+                // WebView 可能在切换模块后才报告上一页的加载失败。
+                return when (stage) {
+                    BrowserStage.Fetching -> request.url.host != academicHost || !modules.hasPassedModule(request.url.path)
+                    BrowserStage.Portal, BrowserStage.Probing -> true
+                    else -> false
+                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (view == active && request.isForMainFrame && stage in listOf(BrowserStage.Portal, BrowserStage.Fetching, BrowserStage.Probing)) {
+                if (acceptsError(view, request)) {
                     fail("无法连接学校服务，请检查网络后重试")
                 }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                if (view != active || !request.isForMainFrame) return
-                if (stage == BrowserStage.Fetching) {
+                if (!acceptsError(view, request)) return
+                if (error.statusCode == 408 || error.statusCode == 504) {
+                    timedOut()
+                } else if (stage == BrowserStage.Fetching) {
                     if (!portalOpened && error.statusCode in listOf(401, 403)) openPortal()
                     else skip("学校暂时无法提供${current?.label.orEmpty()}")
                 } else if (stage == BrowserStage.Portal) {
@@ -497,11 +536,14 @@ internal class CampusCapture(
                     } else {
                         status = reply.text("message")
                         interactive = true
-                        inProgress = false
+                        modules.awaitInput(elapsedMillis())
                     }
                 }
-                "progress" -> busy("正在同步${target.label}…")
-                "error" -> skip("学校暂未返回完整数据")
+                "progress" -> {
+                    modules.progressReceived(elapsedMillis())
+                    busy("正在同步${target.label}…")
+                }
+                "error" -> skip(if ("超时" in reply.text("message")) "等待学校返回${target.label}超时" else "学校暂未返回完整数据")
                 "ok" -> {
                     if (target == CaptureKind.Grades) acceptGrades(view, reply)
                     else {
@@ -558,8 +600,8 @@ internal class CampusCapture(
             if (!headless) CookieManager.getInstance().flush()
             sessionVerified = true
         }
-        steps[kind] = SyncStep.Complete
-        position++
+        check(kind == current)
+        modules.advance(SyncStep.Complete)
         fetch()
     }
 }
@@ -597,10 +639,11 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
             model.leaveForegroundCapture()
         }
     }
-    LaunchedEffect(controller.progressId, controller.inProgress) {
+    val progressId = controller.progressId
+    LaunchedEffect(progressId, controller.inProgress) {
         if (controller.inProgress) {
             delay(controller.timeoutMillis)
-            controller.timedOut()
+            if (controller.inProgress && controller.progressId == progressId) controller.timedOut()
         }
     }
     LaunchedEffect(saving) {
@@ -624,13 +667,20 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
 
     if (!ready) return
     val title = kind?.let { "同步${it.label}" } ?: "同步教务数据"
+    val interactive = controller.interactive && result == null && failure == null
     ToolkitScreen(title, back, actions = {
+        if (interactive) {
+            IconButton(onClick = controller::goBack, enabled = controller.canGoBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "网页后退")
+            }
+            IconButton(onClick = controller::reload) { Icon(Icons.Rounded.Refresh, "刷新页面") }
+        }
         if (importGrades != null && result == null && failure == null) {
             TextButton(onClick = importGrades, enabled = !busy) { Text("导入 HTML") }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            if (controller.interactive && result == null && failure == null) {
+            if (interactive) {
                 val colors = Meaning.Info.colors()
                 Surface(Modifier.fillMaxWidth(), color = colors.container, contentColor = colors.onContainer) {
                     IconLine(Icons.AutoMirrored.Rounded.Login, controller.status, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
@@ -641,14 +691,14 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                     factory = { controller.createView(startWithPortal) },
                     modifier = Modifier.fillMaxSize(),
                     update = { view ->
-                        view.importantForAccessibility = if (controller.interactive) {
+                        view.importantForAccessibility = if (interactive) {
                             android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                         } else {
                             android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         }
                     },
                 )
-                if (!controller.interactive || result != null || failure != null) {
+                if (!interactive) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         when {
                             result?.gradeSource == "file" -> {
@@ -667,9 +717,9 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                                     }
                                 } }
                             }
-                            result != null -> SyncProgress("正在保存同步结果", kind?.let(::listOf) ?: CaptureKind.entries, controller::progress)
+                            result != null -> SyncProgress(controller, "正在保存同步结果")
                             failure != null -> CaptureError(failure, controller::start, controller::signIn, importGrades)
-                            else -> SyncProgress(controller.status, kind?.let(::listOf) ?: CaptureKind.entries, controller::progress)
+                            else -> SyncProgress(controller)
                         }
                     }
                 }
@@ -680,12 +730,16 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
 
 
 @Composable
-private fun CaptureError(message: String, retry: () -> Unit, signIn: () -> Unit, importGrades: (() -> Unit)?) {
+internal fun CaptureError(message: String, retry: () -> Unit, signIn: () -> Unit, importGrades: (() -> Unit)?) {
     Content(PaddingValues()) {
         item {
             ToolkitCard {
                 StatusPill("同步失败", Meaning.Danger, Icons.Rounded.ErrorOutline)
                 Text(message, style = MaterialTheme.typography.titleMedium)
+                if ("无法连接" in message || "超时" in message) {
+                    Text("若当前在校外网络，请确认是否需要连接校园 VPN 或稍后重试",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 CaptureRecoveryActions(retry, signIn, importGrades)
             }
         }
@@ -703,11 +757,23 @@ private fun CaptureRecoveryActions(retry: () -> Unit, signIn: () -> Unit, import
 }
 
 @Composable
-private fun SyncProgress(message: String, kinds: List<CaptureKind>, status: (CaptureKind) -> SyncStep) {
+internal fun SyncProgress(controller: CampusCapture, message: String = controller.status) {
+    val kinds = controller.modules.kinds
+    val candidate = controller.modules.skipCandidate
+    var ready by remember(candidate) { mutableStateOf(false) }
+    LaunchedEffect(candidate) {
+        if (candidate == null) return@LaunchedEffect
+        var remaining = candidate.remainingMillis(elapsedMillis())
+        while (remaining > 0L) {
+            delay(remaining)
+            remaining = candidate.remainingMillis(elapsedMillis())
+        }
+        ready = true
+    }
     Content(PaddingValues()) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (kinds.none { status(it) == SyncStep.Active }) CircularProgressIndicator(
+                if (kinds.none { controller.progress(it) == SyncStep.Active }) CircularProgressIndicator(
                     Modifier.size(18.dp).semantics { contentDescription = message }, strokeWidth = 2.dp,
                 )
                 Heading(message)
@@ -715,7 +781,7 @@ private fun SyncProgress(message: String, kinds: List<CaptureKind>, status: (Cap
         }
         items(kinds.size) { index ->
             val kind = kinds[index]
-            val step = status(kind)
+            val step = controller.progress(kind)
             ToolkitCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -729,6 +795,9 @@ private fun SyncProgress(message: String, kinds: List<CaptureKind>, status: (Cap
                         SyncStep.Skipped -> Icons.Rounded.SkipNext
                         SyncStep.Active -> null
                     })
+                }
+                if (ready && candidate != null && candidate.kind == kind) {
+                    TextButton(onClick = { controller.skipCurrent(candidate) }) { Text("响应较慢？跳过此项继续") }
                 }
             }
         }
