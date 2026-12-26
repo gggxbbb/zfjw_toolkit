@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -136,8 +137,7 @@ private fun GradesScreen(
         }
     }
     val pending = remember(progress, degreeOnly, matchingTerm) {
-        progress.pending.filter { (!degreeOnly || progress.isDegree(it)) &&
-            (it.name.contains(matchingTerm, true) || it.key.contains(matchingTerm, true)) }
+        progress.pending.filter { (!degreeOnly || progress.isDegree(it)) && progress.matchesQuery(it, matchingTerm) }
     }
     val changeScope = { degreeOnly = !degreeOnly }
     ToolkitScreen(
@@ -232,11 +232,15 @@ private fun GradesScreen(
                     }
                 }
             }
-            if (data.plan != null) {
-                item(key = "planned") { PendingPlanHeading(pending, plansExpanded) { plansExpanded = !plansExpanded } }
-                if (plansExpanded) items(pending.size, key = { "planned-${pending[it].key}" }) { index ->
-                    val course = pending[index]
-                    ToolkitCard { DetailValue(course.name, "${display(course.credits, 1)} 学分") }
+            if (!failingOnly && pending.isNotEmpty()) {
+                item(key = "planned") {
+                    GradeSection(
+                        title = "待修培养方案",
+                        summary = "${pending.size} 门 · ${display(pending.sumOf(PlannedCourse::credits), 1)} 学分",
+                        expanded = plansExpanded,
+                        toggle = { plansExpanded = !plansExpanded },
+                        modifier = Modifier.testTag("待修培养方案列表"),
+                    ) { PendingPlanRows(pending) }
                 }
             }
             if (records.isEmpty() && data.stats != null) item { Text("没有符合条件的成绩记录") }
@@ -245,54 +249,18 @@ private fun GradesScreen(
                 item(key = "semester-$semester") {
                     val totals = semesters[semester]
                     val count = if (filtering) "筛选命中 ${entries.size} 门" else "${totals?.count ?: 0} 门"
-                    val expansion = key(matchingTerm, failingOnly, degreeOnly) {
-                        updateTransition(isExpanded, label = "学期成绩展开")
-                    }
-                    val rotation by expansion.animateFloat(transitionSpec = { tween(220) }, label = "学期展开箭头") {
-                        if (it) 180f else 0f
-                    }
-                    SheetCard {
-                        Surface(
-                            onClick = { expanded = expanded + (semester to !isExpanded) },
-                            color = Color.Transparent,
+                    val label = if (degreeOnly) "学位 GPA" else "GPA"
+                    key(matchingTerm, failingOnly, degreeOnly) {
+                        GradeSection(
+                            title = semester,
+                            summary = "$count · ${display(totals?.totalCredits ?: 0.0, 1)} 学分",
+                            expanded = isExpanded,
+                            toggle = { expanded = expanded + (semester to !isExpanded) },
+                            badge = "$label ${display(totals?.gpa)}",
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(semester, style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
-                                        fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "$count · ${display(totals?.totalCredits ?: 0.0, 1)} 学分",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                val label = if (degreeOnly) "学位 GPA" else "GPA"
-                                StatusPill("$label ${display(totals?.gpa)}", Meaning.Info)
-                                Icon(
-                                    Icons.Rounded.KeyboardArrowDown,
-                                    if (isExpanded) "收起$semester" else "展开$semester",
-                                    Modifier.rotate(rotation),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        expansion.AnimatedVisibility(
-                            visible = { it },
-                            enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(150)),
-                            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(160)),
-                        ) {
-                            Column {
-                                entries.forEach { entry ->
-                                    HorizontalDivider(
-                                        Modifier.padding(horizontal = 14.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                    )
-                                    GradeRecordRow(entry) { focus.clearFocus(); selected = entry }
-                                }
+                            entries.forEach { entry ->
+                                GradeRowDivider()
+                                GradeRecordRow(entry) { focus.clearFocus(); selected = entry }
                             }
                         }
                     }
@@ -557,10 +525,67 @@ private fun GradeTrend(semesters: Map<String, GradeAggregate>, goals: Map<Goal, 
 }
 
 @Composable
-private fun PendingPlanHeading(courses: List<PlannedCourse>, expanded: Boolean, toggle: () -> Unit) {
-    ToolkitCard(onClick = toggle) {
-        ExpandHeading("待修培养方案", expanded)
-        Text("${courses.size} 门 · ${display(courses.sumOf(PlannedCourse::credits), 1)} 学分", style = MaterialTheme.typography.labelMedium)
+private fun GradeSection(
+    title: String, summary: String, expanded: Boolean, toggle: () -> Unit,
+    modifier: Modifier = Modifier, badge: String? = null, content: @Composable () -> Unit,
+) {
+    val expansion = updateTransition(expanded, label = "成绩分组展开")
+    val rotation by expansion.animateFloat(transitionSpec = { tween(220) }, label = "分组箭头") {
+        if (it) 180f else 0f
+    }
+    SheetCard(modifier) {
+        Surface(onClick = toggle, color = Color.Transparent) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
+                        fontWeight = FontWeight.SemiBold)
+                    Text(summary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (badge != null) StatusPill(badge, Meaning.Info)
+                Icon(Icons.Rounded.KeyboardArrowDown, if (expanded) "收起$title" else "展开$title",
+                    Modifier.rotate(rotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        expansion.AnimatedVisibility(
+            visible = { it },
+            enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(160)),
+        ) {
+            Column { content() }
+        }
+    }
+}
+
+@Composable
+private fun GradeRowDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+}
+
+@Composable
+private fun PendingPlanRows(courses: List<PlannedCourse>) {
+    val groups = remember(courses) { courses.groupBy(PlannedCourse::suggestedSemester).toSortedMap() }
+    val scheme = MaterialTheme.colorScheme
+    for ((term, rows) in groups) {
+        if (groups.size > 1) {
+            Text(term.ifBlank { "未设置建议学期" },
+                Modifier.fillMaxWidth().background(scheme.surfaceContainerLow).semantics { heading() }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        }
+        rows.forEachIndexed { index, course ->
+            if (index > 0 || groups.size == 1) GradeRowDivider()
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(course.name.ifBlank { course.key }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text("${display(course.credits, 1)} 学分", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant)
+            }
+        }
     }
 }
 

@@ -130,15 +130,38 @@ private fun physicalEducationStage(name: String, subjects: Set<String>): Int? {
 internal fun academicSubject(name: String) =
     physicalEducationStage(name, sportsProjects)?.let { "体育$it" } ?: cleanField(name)
 
+// 形势与政策的分学期安排为零学分，修读要求和成绩都记在同一门总课上。
+private const val policySubject = "形势与政策"
+private val policyStageName = Regex("""形势与政策([0-9０-９]+)""")
+
+internal fun List<PlannedCourse>.policyStages(): Map<PlannedCourse, PlannedCourse> {
+    val totals = filter { it.credits > 0 && cleanField(it.name) == policySubject }.distinctBy(PlannedCourse::key)
+    if (totals.isEmpty()) return emptyMap()
+    return buildMap {
+        for (stage in this@policyStages) {
+            if (stage.credits != 0.0) continue
+            val name = cleanField(stage.name).replace(parenthesizedStage, "$1")
+            val number = policyStageName.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            if (number < 1) continue
+            val total = totals.singleOrNull {
+                stage.code.isBlank() || it.code.isBlank() || stage.code == "${it.code}-$number"
+            } ?: continue
+            put(stage, total)
+        }
+    }
+}
+
 internal class PlanProgress(courses: List<PlannedCourse>, val stats: GradeStats) {
+    private val stages = courses.policyStages()
+    val requirements = courses.filterNot(stages::containsKey)
     val coursesByGrade: Map<String, List<PlannedCourse>>
     val gradesByCourse: Map<PlannedCourse, List<CourseRecord>>
     val pending: List<PlannedCourse>
 
     init {
-        val byCode = courses.groupBy(PlannedCourse::key)
-        val byName = courses.filter { it.name.isNotEmpty() }.groupBy(PlannedCourse::name)
-        val pe = courses.groupBy { physicalEducationStage(it.name, physicalEducation) }
+        val byCode = requirements.groupBy(PlannedCourse::key)
+        val byName = requirements.filter { it.name.isNotEmpty() }.groupBy(PlannedCourse::name)
+        val pe = requirements.groupBy { physicalEducationStage(it.name, physicalEducation) }
         val records = stats.rows + stats.exempt
         coursesByGrade = records.associateBy(CourseRecord::key) { record ->
             // 计划单列具体项目时优先使用原课程，避免同一条成绩同时抵扣两门课程。
@@ -150,24 +173,29 @@ internal class PlanProgress(courses: List<PlannedCourse>, val stats: GradeStats)
         gradesByCourse = records.flatMap { record ->
             coursesByGrade.getValue(record.key).map { it to record }
         }.groupBy({ it.first }, { it.second })
-        pending = courses.filterNot { it in gradesByCourse }.distinctBy(PlannedCourse::key)
+        pending = requirements.filterNot { it in gradesByCourse }.distinctBy(PlannedCourse::key)
+    }
+
+    fun matchesQuery(course: PlannedCourse, query: String): Boolean {
+        fun matches(item: PlannedCourse) = item.name.contains(query, true) || item.key.contains(query, true)
+        return matches(course) || stages.any { (stage, total) -> total == course && matches(stage) }
     }
 
     fun matchesQuery(record: CourseRecord, query: String) =
         record.name.contains(query, true) || record.key.contains(query, true) ||
-            coursesByGrade[record.key].orEmpty().any { it.name.contains(query, true) || it.key.contains(query, true) }
+            coursesByGrade[record.key].orEmpty().any { matchesQuery(it, query) }
 
     fun isDegree(course: PlannedCourse) = CourseRecord(sfxwkc = course.sfxwkc).degree ||
         gradesByCourse[course].orEmpty().any { !it.exempt && it.degree }
 
-    fun hasPassed(course: PlannedCourse) = gradesByCourse[course].orEmpty().any { !it.exempt && it.passed }
+    fun hasPassed(course: PlannedCourse) = gradesByCourse[stages[course] ?: course].orEmpty().any { !it.exempt && it.passed }
 }
 
 internal fun analyzeTarget(progress: PlanProgress, plan: TeachingPlan, target: Double, degreeOnly: Boolean): TargetAnalysis {
     val stats = progress.stats
     val selected = if (degreeOnly) stats.degree else stats.all
     val completed = selected.totalCredits
-    val degreeCourses = if (degreeOnly) plan.courses.filter(progress::isDegree) else emptyList()
+    val degreeCourses = if (degreeOnly) progress.requirements.filter(progress::isDegree) else emptyList()
     val remainingCourses = degreeCourses.filterNot(progress::hasPassed)
     val remaining = if (degreeOnly) remainingCourses.sumOf(PlannedCourse::credits)
         else (plan.graduationCredits - completed).coerceAtLeast(0.0)

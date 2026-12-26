@@ -124,6 +124,24 @@ class StudyToolsTest {
     }
 
     @Test
+    fun onlyTheFinalPolicyCourseAwaitsAResult() {
+        val now = monday.atTime(12, 0)
+        val stage = PlannedCourse("PJ13090312-1", "形势与政策1", 0.0, "2026", "1", "否")
+        val total = PlannedCourse("PJ13090312", "形势与政策", 2.0, "2028", "2", "否")
+        val plan = TeachingPlan("", 2.0, listOf(stage, total))
+        val classes = listOf(CampusClass(term.id, monday, visit.copy(name = stage.name)))
+        val finalExam = exam.copy(code = total.code, name = total.name)
+        val grade = CourseRecord(kch = total.code, kcmc = total.name, xf = "2", cj = "合格", xnm = "2026", xqm = "3")
+        fun pending(courses: TeachingPlan?, grades: List<CourseRecord>) =
+            awaitedGrades(term.id, classes, listOf(finalExam), grades, now, courses).map { it.name }
+        assertEquals(listOf(total.name), pending(plan, emptyList()))
+        assertEquals(listOf(total.name), pending(plan, listOf(grade.copy(xnm = "2025"))))
+        assertTrue(pending(plan, listOf(grade)).isEmpty())
+        assertEquals(listOf(stage.name), pending(null, listOf(grade)))
+        assertEquals(listOf(stage.name), pending(plan.copy(courses = listOf(stage.copy(credits = 1.0), total)), listOf(grade)))
+    }
+
+    @Test
     fun comparesWeeksUsingRelativeDaysAndKeepsActualDatesForVisits() {
         val other = visit.copy(name = "外科学", day = 7)
         val moved = other.copy(week = 2, day = 3, location = "外科")

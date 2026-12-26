@@ -106,8 +106,8 @@ internal fun AwaitedGradesScreen(data: ToolkitData, model: ToolkitModel, open: (
         WithSchedule(term, model) { version ->
             val exams = data.exams.firstOrNull { it.id == selected }?.exams
             val classes = remember(term, version) { if (term != null && version != null) term.homeClasses(version) else emptyList() }
-            val awaiting = remember(data.grades, data.rawGrades, classes, exams, selected, now) {
-                awaitedGrades(selected, classes, exams.orEmpty(), data.rawGrades + data.grades, now)
+            val awaiting = remember(data.grades, data.rawGrades, data.plan, classes, exams, selected, now) {
+                awaitedGrades(selected, classes, exams.orEmpty(), data.rawGrades + data.grades, now, data.plan)
             }
             Content(padding, modifier = Modifier.testTag("待出分内容")) {
                 item { StudyTermPicker(terms, selected) { choice = it } }

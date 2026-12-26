@@ -257,6 +257,96 @@ class StudyToolsUiTest {
         record.performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun expandsPendingPlanAndCountsPolicyOnlyOnceBeforeAndAfterTheFinalGrade() {
+        val initial = runBlocking { store.load() }
+        val plan = checkNotNull(initial.plan)
+        val policy = PlannedCourse("PJ13090312", "形势与政策", 2.0, "2025-2026", "2", "否", "必修")
+        val stages = (1..5).map { index ->
+            policy.copy(code = "${policy.code}-$index", name = "${policy.name}$index", credits = 0.0,
+                suggestedYear = (2023 + (index - 1) / 2).toString(), suggestedTerm = (2 - index % 2).toString())
+        }
+        val theory = PlannedCourse("301", "毛泽东思想和中国特色社会主义理论体系概论", 3.0, "2026", "1", "否", "必修")
+        val updated = plan.copy(courses = stages + policy + theory + plan.courses)
+        runBlocking { store.setSetting(teachingPlanKey, updated.toJson()) }
+        compose.runOnUiThread { model.refresh() }
+        compose.waitUntil(8_000) { model.data?.plan?.courses == updated.courses }
+        button("成绩").performClick()
+        val list = compose.onNodeWithTag("成绩内容")
+        list.performScrollToKey("planned")
+        button("展开待修培养方案").performClick()
+        list.performScrollToKey("planned")
+        shot("pending-plan")
+        button("收起待修培养方案").assert(hasText("4 门 · 12.0 学分"))
+        val inside = hasAnyAncestor(hasTestTag("待修培养方案列表"))
+        compose.onNode(inside and hasText(policy.name)).assert(hasText("2.0 学分")).assertIsDisplayed()
+        compose.onNode(inside and hasText(theory.name)).assert(hasText("3.0 学分")).performScrollTo().assertIsDisplayed()
+        for (stage in stages) compose.onNodeWithText(stage.name).assertDoesNotExist()
+
+        val result = CourseRecord(kch = policy.code, kcmc = policy.name, xf = "2", cj = "合格",
+            xnm = "2025", xqm = "12", xnmmc = "2025-2026", xqmmc = "2")
+        runBlocking { store.saveGrades("manual", initial.rawGrades + result) }
+        compose.runOnUiThread { model.refresh() }
+        compose.waitUntil(8_000) { model.data?.grades?.contains(result) == true }
+        list.performScrollToKey("planned")
+        button("收起待修培养方案").assert(hasText("3 门 · 10.0 学分"))
+        compose.onNode(inside and hasText(policy.name, substring = true)).assertDoesNotExist()
+        shot("pending-after-grade")
+        button("收起待修培养方案").performClick()
+        compose.onNodeWithText(theory.name).assertDoesNotExist()
+        button("展开待修培养方案").assertIsDisplayed()
+
+        button("搜索课程").performClick()
+        val search = text("搜索课程名称或编号")
+        search.performTextInput(stages.last().code)
+        search.performImeAction()
+        val detail = "查看${policy.name}成绩详情"
+        list.performScrollToNode(hasContentDescription(detail))
+        button(detail).assertIsDisplayed()
+        compose.onNodeWithTag("待修培养方案列表").assertDoesNotExist()
+        shot("policy-search")
+        openTools("学分核对")
+        text("核对 2 门必修课").performScrollTo().performClick()
+        text(theory.name).assertIsDisplayed()
+        text("内科学").assertIsDisplayed()
+        for (stage in stages) compose.onNodeWithText(stage.name).assertDoesNotExist()
+        shot("policy-requirements")
+        button("关闭必修课核对").performClick()
+        scroll("学分核对内容", policy.name)
+        shot("policy-audit")
+    }
+
+    @Test fun scrollsToTheLastPendingSemesterAndCollapsesTheWholePlan() {
+        val semesters = listOf(
+            listOf("生物化学", "组织学与胚胎学", "医学免疫学", "生理学", "医学遗传学"),
+            listOf("药理学", "病理生理学", "病理学", "诊断学", "医学统计学"),
+            listOf("内科学", "外科学", "妇产科学", "儿科学", "医学影像学"),
+            listOf("神经病学", "传染病学", "眼科学", "耳鼻咽喉科学", "临床实习"),
+        )
+        val courses = semesters.flatMapIndexed { index, names ->
+            names.map { name -> PlannedCourse("", name, 2.0, (2026 + index / 2).toString(),
+                (index % 2 + 1).toString(), "否") }
+        }
+        runBlocking { store.setSetting(teachingPlanKey, TeachingPlan("临床医学", 40.0, courses).toJson()) }
+        compose.runOnUiThread { model.refresh() }
+        compose.waitUntil(8_000) { model.data?.plan?.courses == courses }
+        button("成绩").performClick()
+        val list = compose.onNodeWithTag("成绩内容")
+        list.performScrollToKey("planned")
+        button("展开待修培养方案").assert(hasText("20 门 · 40.0 学分")).performClick()
+        list.performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.2f) }
+        scroll("成绩内容", "人体解剖学")
+        val last = text("临床实习").assertIsDisplayed()
+        compose.onAllNodesWithTag("悬浮导航").fetchSemanticsNodes().singleOrNull()?.let { dock ->
+            assertTrue(last.fetchSemanticsNode().boundsInRoot.bottom <= dock.boundsInRoot.top)
+        }
+        shot("pending-last-term")
+        list.performScrollToKey("planned")
+        button("收起待修培养方案").performClick()
+        compose.onNodeWithText("生物化学").assertDoesNotExist()
+        compose.onNodeWithText("临床实习").assertDoesNotExist()
+        button("展开待修培养方案").assertIsDisplayed()
+    }
+
     @Test fun reconcilesCreditsCalculatesScoreAndListsUnpostedCourses() {
         button("成绩").performClick()
         scroll("成绩内容", "已获 / 计划列出")

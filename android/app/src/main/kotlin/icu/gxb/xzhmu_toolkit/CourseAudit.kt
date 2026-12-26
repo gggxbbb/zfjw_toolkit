@@ -46,9 +46,13 @@ internal data class CreditSummary(val group: CreditGroup, val listed: Double, va
     val gap = target?.let { (it - earned).coerceAtLeast(0.0) }
 }
 
+internal val PlannedCourse.suggestedSemester: String get() {
+    val term = if (suggestedTerm.isBlank() || "学期" in suggestedTerm) suggestedTerm else "第 $suggestedTerm 学期"
+    return listOf(suggestedYear, term).filter(String::isNotBlank).joinToString(" · ")
+}
+
 internal class CreditAudit(plan: TeachingPlan?, stats: GradeStats, requirements: Map<CreditGroup, Double>) {
-    private val courses = plan?.courses.orEmpty().distinctBy(PlannedCourse::key)
-    private val progress = PlanProgress(courses, stats)
+    private val progress = PlanProgress(plan?.courses.orEmpty().distinctBy(PlannedCourse::key), stats)
     private val allRecords = stats.rows + stats.exempt
     private fun earned(record: CourseRecord) =
         if (record.exempt || record.passed) record.credit ?: 0.0 else 0.0
@@ -61,7 +65,7 @@ internal class CreditAudit(plan: TeachingPlan?, stats: GradeStats, requirements:
 
     val entries = buildList {
         val assigned = mutableSetOf<String>()
-        for (course in courses) {
+        for (course in progress.requirements) {
             val candidates = progress.gradesByCourse[course].orEmpty()
             val record = candidates.singleOrNull { uniqueMatch(it) == course }
             val status = when {
@@ -79,8 +83,7 @@ internal class CreditAudit(plan: TeachingPlan?, stats: GradeStats, requirements:
                 record == null && candidates.isNotEmpty() -> "课程对应关系待确认"
                 record != null && record.credit != course.credits ->
                     if (record.credit == null) "成绩记录缺少学分" else "成绩记录为 ${display(record.credit, 1)} 学分，与计划不符"
-                status == CreditStatus.Missing -> listOf(course.suggestedYear, course.suggestedTerm.takeIf { it.isNotBlank() }
-                    ?.let { if (it.contains("学期")) it else "第 ${it} 学期" }.orEmpty()).filter(String::isNotBlank).joinToString(" · ")
+                status == CreditStatus.Missing -> course.suggestedSemester
                 else -> ""
             }
             add(AuditedCourse(course.name.ifEmpty { course.key }, group, progress.isDegree(course), status, course.credits,
@@ -153,12 +156,15 @@ internal data class AwaitedGrade(val name: String, val end: LocalDateTime, val e
 
 internal fun awaitedGrades(
     termId: String, classes: List<CampusClass>, exams: List<Exam>, grades: List<CourseRecord>, now: LocalDateTime,
+    plan: TeachingPlan? = null,
 ): List<AwaitedGrade> {
+    val teachingOnly = plan?.courses.orEmpty().policyStages().keys.mapTo(mutableSetOf()) { academicSubject(it.name) }
     val results = grades.filter { it.hasResult && it.inTerm(termId) }
     val examGroups = exams.groupBy { academicSubject(it.name) }
     val lastClass = classes.filter { it.termId == termId }.groupBy { academicSubject(it.session.name) }
         .mapValues { it.value.maxBy(CampusClass::ends) }
     return (examGroups.keys + lastClass.keys).mapNotNull { subject ->
+        if (subject in teachingOnly) return@mapNotNull null
         val tests = examGroups[subject].orEmpty()
         if (tests.any { it.end == null || it.start == null || it.end <= it.start }) return@mapNotNull null
         val exam = tests.maxByOrNull { checkNotNull(it.end) }
