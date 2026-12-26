@@ -50,7 +50,7 @@ class ModuleSyncWorker(context: Context, parameters: WorkerParameters) : Corouti
         var summaries = emptyMap<CaptureKind, String>()
         var checkedAt = Instant.now().epochSecond
         val outcome = withContext(Dispatchers.Main) {
-            val runner = HeadlessCapture(applicationContext, CapturePurpose.DataSync, before.rawPlan?.sourceId,
+            val runner = HeadlessCapture(applicationContext, CapturePurpose.DataSync, before,
                 kinds = listOf(kind)) { batch, issues, _ ->
                 async(Dispatchers.IO) {
                     AcademicCaptureAccess.dataAccess.withLock {

@@ -370,7 +370,7 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
                 CaptureKind.Grades -> applyGrades(checkNotNull(batch.grades), capturedAt)
                 CaptureKind.Plan -> applyPlan(checkNotNull(batch.plan), capturedAt)
                 CaptureKind.Exams -> applyExams(checkNotNull(batch.exams), capturedAt)
-                CaptureKind.Timetable -> applyTimetable(checkNotNull(batch.timetable), capturedAt)
+                CaptureKind.Timetable -> applyTimetable(checkNotNull(batch.timetable), batch.calendars, capturedAt)
             }
             dao.putChecks(listOf(SyncCheck(scope, capturedAt, summary)))
             summaries[kind] = summary
@@ -430,23 +430,37 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         return if (old == null) "已保存 ${capture.exams.size} 场考试" else recordChanges(CaptureKind.Exams, capture.term, at, changes)
     }
 
-    private suspend fun applyTimetable(capture: TimetableCapture, at: Long): String {
+    private suspend fun applyTimetable(capture: TimetableCapture, calendars: Map<String, TermCalendar>, at: Long): String {
         val term = dao.term(capture.term)
-        val previous = if (term == null) dao.pending().firstOrNull { it.term == capture.term }?.sessions
+        val pending = if (term == null || calendars.isNotEmpty()) dao.pending() else emptyList()
+        for (saved in pending) {
+            val calendar = calendars[saved.term] ?: continue
+            if (saved.term != capture.term && saved.capturedAt <= at && dao.term(saved.term) == null) {
+                activateTimetable(saved, calendar)
+                recordConfiguredTerm(saved)
+            }
+        }
+        val previous = if (term == null) pending.firstOrNull { it.term == capture.term }?.sessions
             else dao.latestTimetable(capture.term)?.sessions
         val changes = previous?.let { timetableChanges(it, capture.sessions) }.orEmpty()
+        val calendar = calendars[capture.term]
         if (term == null) {
-            dao.putPending(listOf(PendingTimetable(capture.term, capture.label,
-                if (previous != null && changes.isEmpty()) previous else capture.sessions, at)))
+            val latest = PendingTimetable(capture.term, capture.label,
+                if (previous != null && changes.isEmpty()) previous else capture.sessions, at)
+            if (calendar == null) dao.putPending(listOf(latest))
+            else activateTimetable(latest, calendar)
         } else {
             dao.putTerms(listOf(term.copy(label = capture.label, weeks = maxOf(term.weeks, capture.sessions.lastWeek()), checkedAt = at)))
             if (changes.isNotEmpty() || previous == null) {
                 dao.insertVersions(listOf(StoredTimetable(UUID.randomUUID().toString(), term.id, at, capture.sessions)))
             }
         }
-        return if (previous == null) {
-            if (term == null) "已保存，待设置学期起始日期" else "已保存课表"
-        } else recordChanges(CaptureKind.Timetable, capture.term, at, changes)
+        return when {
+            changes.isNotEmpty() -> recordChanges(CaptureKind.Timetable, capture.term, at, changes)
+            term == null && calendar == null -> "已保存，待设置学期起始日期"
+            term == null || previous == null -> "已保存课表"
+            else -> "无变化"
+        }
     }
 
     suspend fun recentChanges(limit: Int = 100): List<StoredChange> {
@@ -460,11 +474,25 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
 
     suspend fun configurePendingTerm(term: String, monday: LocalDate, weeks: Int) = db.withTransaction {
         val pending = checkNotNull(dao.pending().firstOrNull { it.term == term }) { "待设置的学期已变化，请重新打开" }
+        activateTimetable(pending, monday, weeks)
+        recordConfiguredTerm(pending)
+    }
+
+    private suspend fun activateTimetable(pending: PendingTimetable, calendar: TermCalendar) {
+        val weeks = maxOf(calendar.weeks ?: 1, pending.sessions.lastWeek())
+        activateTimetable(pending, calendar.monday, weeks)
+    }
+
+    private suspend fun activateTimetable(pending: PendingTimetable, monday: LocalDate, weeks: Int) {
+        val term = pending.term
         validateTerm(monday, weeks, pending.sessions.lastWeek())
         dao.putTerms(listOf(StoredTerm(term, pending.label, monday.toEpochDay(), weeks, pending.capturedAt)))
         dao.insertVersions(listOf(StoredTimetable(UUID.randomUUID().toString(), term, pending.capturedAt, pending.sessions)))
         dao.deletePending(term)
-        dao.putChecks(listOf(SyncCheck("${CaptureKind.Timetable.name}/$term", pending.capturedAt, "已保存课表")))
+    }
+
+    private suspend fun recordConfiguredTerm(pending: PendingTimetable) {
+        dao.putChecks(listOf(SyncCheck("${CaptureKind.Timetable.name}/${pending.term}", pending.capturedAt, "已保存课表")))
     }
 
     private suspend fun settings(): JSONObject {

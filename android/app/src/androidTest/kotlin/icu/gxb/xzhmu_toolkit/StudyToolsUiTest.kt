@@ -393,6 +393,45 @@ class StudyToolsUiTest {
         shot("awaiting")
     }
 
+    @Test fun opensAnAutomaticallyDatedSemesterAndKeepsItsSettingsEditable() {
+        val spring = TimetableCapture("2026/12", "2026-2027学年第2学期", listOf(ClassSession("病理学", 1, 1, 1, 2)))
+        val lookup = CalendarLookup(spring.term, setOf(term), emptyList())
+        lookup.accept(null)
+        lookup.accept(jsonObject("year" to "2026-2027", "semester" to "2", "week" to "第1周2027-02-22/2027-02-28"))
+        val operation = compose.runOnIdle {
+            model.startOnlineSave(CaptureBatch(timetable = spring, calendars = lookup.results()), emptyList())
+        }
+        runBlocking { operation.await() }
+        button("课表").performClick()
+        compose.onNodeWithText("待设置学期").assertDoesNotExist()
+        button("选择教学周，当前第 2 周").performClick()
+        text("切换学期").performScrollTo().performClick()
+        text(spring.label).performScrollTo().performClick()
+        compose.waitUntil(8_000) { compose.runOnIdle { model.selectedTerm == spring.term } }
+        val saved = runBlocking { store.load().terms.single { it.id == spring.term } }
+        assertEquals(20, saved.configuredWeeks)
+        val week = saved.weekAt(LocalDate.now(campusZone)).coerceIn(1, saved.weeks)
+        if (week != 1) {
+            button("选择教学周，当前第 $week 周").performClick()
+            button("第 1 周").performScrollTo().performClick()
+        }
+        button("病理学，${spring.sessions.single().whenText}").assertIsDisplayed()
+        shot("auto-term")
+        button("选择教学周，当前第 1 周").performClick()
+        text("学期设置").performScrollTo().performClick()
+        text("2027-02-22").assertIsDisplayed()
+        compose.onNodeWithText("徐医开学日 · 2月22日").assertDoesNotExist()
+        text("学期总周数").performScrollTo().assertIsDisplayed()
+        shot("auto-settings")
+        val adjusted = if (monday == saved.monday) monday.minusWeeks(1) else monday
+        text(if (adjusted == monday) "本周一" else "上周一").performScrollTo().performClick()
+        text("徐医开学日 · 2月22日").performScrollTo().assertIsDisplayed()
+        text("确认").performClick()
+        compose.waitUntil(8_000) {
+            runBlocking { store.load().terms.single { it.id == spring.term }.monday == adjusted }
+        }
+    }
+
     @Test fun setsTheNextSemesterFromTheUniversityTeachingCalendar() {
         val spring = TimetableCapture("2026/12", "2026-2027 学年第二学期", listOf(ClassSession("病理学", 1, 1, 1, 2)))
         runBlocking {

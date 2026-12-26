@@ -1242,11 +1242,7 @@ internal fun TermSettingsDialog(
     var calendar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val thisMonday = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val schoolMonday = when (termId) {
-        "2026/3" -> LocalDate.of(2026, 8, 31)
-        "2026/12" -> LocalDate.of(2027, 2, 22)
-        else -> null
-    }
+    val schoolMonday = publishedCalendars[termId]?.monday
     ToolkitBottomSheet(
         if (calendar) "选择第一周的周一" else "学期设置",
         close,
@@ -1290,7 +1286,7 @@ internal fun TermSettingsDialog(
                 Text(date ?: "选择第一周的周一")
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                if (schoolMonday != null) AssistChip(onClick = {
+                if (schoolMonday != null && date != schoolMonday.toString()) AssistChip(onClick = {
                     date = schoolMonday.toString()
                     error = null
                 }, label = { Text("徐医开学日 · ${schoolMonday.format(studyDate)}") })

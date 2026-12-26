@@ -75,12 +75,16 @@ internal class CampusCapture(
     private val queue: List<CaptureKind>,
     private val requestedTimetable: String?,
     private val purpose: CapturePurpose = CapturePurpose.Foreground,
-    private val requestedPlanId: String? = null,
+    data: ToolkitData? = null,
     private val onOnlineResult: ((CaptureBatch, List<String>, CampusSessions) -> Unit)? = null,
     private val onFailure: ((List<String>, CampusSessions) -> Unit)? = null,
     private val onProgress: (() -> Unit)? = null,
 ) {
     private val headless get() = purpose != CapturePurpose.Foreground
+    private val requestedPlanId = if (headless) data?.rawPlan?.sourceId else null
+    private val configuredTerms = data?.terms.orEmpty().mapTo(mutableSetOf(), TimetableTerm::id)
+    private val pendingTerms = data?.pendingTimetables.orEmpty().map(PendingTimetable::term)
+    private var calendar: CalendarLookup? = null
     val modules = CaptureQueue(queue, purpose)
     private var stage by modules::stage
     private var access = CampusSession()
@@ -109,7 +113,11 @@ internal class CampusCapture(
         private set
 
     private val current get() = modules.current
-    val timeoutMillis get() = if (stage == BrowserStage.Portal && desktopPortal) 20_000L else 60_000L
+    val timeoutMillis get() = when {
+        stage == BrowserStage.Calendar -> 12_000L
+        stage == BrowserStage.Portal && desktopPortal -> 20_000L
+        else -> 60_000L
+    }
 
     fun progress(kind: CaptureKind) = modules.progress(kind)
 
@@ -165,6 +173,7 @@ internal class CampusCapture(
         if (active == null) return
         modules.reset()
         batch = CaptureBatch()
+        calendar = null
         issues.clear()
         access = CampusSession()
         result = null
@@ -185,6 +194,7 @@ internal class CampusCapture(
     fun timedOut() {
         when (stage) {
             BrowserStage.Fetching -> skip("等待学校返回${current?.label.orEmpty()}超时")
+            BrowserStage.Calendar -> calendarUnavailable()
             BrowserStage.Probing -> fail("教务系统会话检查超时")
             BrowserStage.Portal -> {
                 if (sessions.portal == SessionHealth.Valid) {
@@ -227,6 +237,47 @@ internal class CampusCapture(
         injected = false
         busy("正在同步${next.label}…")
         active?.loadUrl(next.url)
+    }
+
+    private fun startCalendar(timetable: TimetableCapture) {
+        val lookup = CalendarLookup(timetable.term, configuredTerms, pendingTerms)
+        batch = batch.copy(timetable = timetable, calendars = lookup.results())
+        calendar = lookup
+        nextCalendar()
+    }
+
+    private fun nextCalendar() {
+        val lookup = checkNotNull(calendar)
+        val page = lookup.page
+        if (page == null) {
+            calendar = null
+            complete(CaptureKind.Timetable)
+            return
+        }
+        stage = BrowserStage.Calendar
+        injected = false
+        busy("正在核对学期日期…")
+        active?.loadUrl(page.url)
+    }
+
+    private fun acceptCalendar(reply: JSONObject?) {
+        val lookup = checkNotNull(calendar)
+        lookup.accept(reply)
+        batch = batch.copy(calendars = lookup.results())
+        nextCalendar()
+    }
+
+    private fun calendarUnavailable() {
+        // 课表已经完整读取。校历服务不可用时仍保存课表，保留未确定日期的学期。
+        if (calendar?.page == CalendarPage.Home) acceptCalendar(null)
+        else {
+            calendar = null
+            complete(CaptureKind.Timetable)
+        }
+    }
+
+    private fun calendarPage(uri: Uri): CalendarPage? = calendar?.page?.takeIf {
+        uri.scheme == "https" && uri.host == academicHost && uri.path == it.path
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -421,6 +472,7 @@ internal class CampusCapture(
                 // WebView 可能在切换模块后才报告上一页的加载失败。
                 return when (stage) {
                     BrowserStage.Fetching -> request.url.host != academicHost || !modules.hasPassedModule(request.url.path)
+                    BrowserStage.Calendar -> calendarPage(request.url) != null
                     BrowserStage.Portal, BrowserStage.Probing -> true
                     else -> false
                 }
@@ -428,13 +480,16 @@ internal class CampusCapture(
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (acceptsError(view, request)) {
-                    fail("无法连接学校服务，请检查网络后重试")
+                    if (stage == BrowserStage.Calendar) calendarUnavailable()
+                    else fail("无法连接学校服务，请检查网络后重试")
                 }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
                 if (!acceptsError(view, request)) return
-                if (error.statusCode == 408 || error.statusCode == 504) {
+                if (stage == BrowserStage.Calendar) {
+                    calendarUnavailable()
+                } else if (error.statusCode == 408 || error.statusCode == 504) {
                     timedOut()
                 } else if (request.url.host == academicHost && error.statusCode in listOf(401, 403) &&
                     (stage == BrowserStage.Fetching || stage == BrowserStage.Probing)) {
@@ -455,6 +510,16 @@ internal class CampusCapture(
         val host = uri.host
         val path = uri.path.orEmpty()
         val target = current
+        if (stage == BrowserStage.Calendar) {
+            val page = calendarPage(uri) ?: return
+            if (!injected) {
+                injected = true
+                val term = checkNotNull(calendar?.requested)
+                val query = jsonObject("request" to progressId, "year" to term.schoolYear, "semester" to term.semester.toString())
+                inject(view, page.script, "window.__toolkitCalendar = $query;\n")
+            }
+            return
+        }
         if (stage == BrowserStage.Portal) {
             if (route(access.portalDestination(host, path))) return
             when {
@@ -525,6 +590,17 @@ internal class CampusCapture(
             return
         }
         val target = current ?: return
+        if (stage == BrowserStage.Calendar && origin.host == academicHost && injected &&
+            calendarPage(view.url.orEmpty().toUri()) != null) {
+            val reply = try {
+                JSONObject(message)
+            } catch (_: org.json.JSONException) {
+                calendarUnavailable()
+                return
+            }
+            if (reply.optInt("request", -1) == progressId) acceptCalendar(reply)
+            return
+        }
         if (stage != BrowserStage.Fetching || origin.host != academicHost ||
             view.url.orEmpty().toUri().path != target.path || !injected) return
         try {
@@ -557,7 +633,15 @@ internal class CampusCapture(
                                 batch.copy(plan = plan)
                             }
                             CaptureKind.Exams -> batch.copy(exams = parseExams(reply))
-                            CaptureKind.Timetable -> batch.copy(timetable = parseTimetable(reply))
+                            CaptureKind.Timetable -> {
+                                val timetable = parseTimetable(reply)
+                                if (requestedTimetable != null && timetable.term != requestedTimetable) {
+                                    skip("课表与所选学期不一致")
+                                } else {
+                                    startCalendar(timetable)
+                                }
+                                return
+                            }
                             CaptureKind.Grades -> batch
                         }
                         complete(target)
@@ -612,7 +696,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     val controller = remember(kind) {
         val queue = kind?.let(::listOf) ?: CaptureKind.entries
         val selected = if (kind == CaptureKind.Timetable) model.selectedTerm else null
-        CampusCapture(context, queue, selected, onOnlineResult = { batch, issues, sessions ->
+        CampusCapture(context, queue, selected, data = model.data, onOnlineResult = { batch, issues, sessions ->
             saving = model.startOnlineSave(batch, issues, sessions = sessions)
         }, onFailure = model::recordCaptureFailure)
     }

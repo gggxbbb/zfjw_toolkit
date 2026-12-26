@@ -182,7 +182,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
         backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
             networkHint = null, issues = unresolved,
             modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
-        val runner = HeadlessCapture(application, purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues, sessions ->
+        val runner = HeadlessCapture(application, purpose, if (capturing) data else null) { batch, issues, sessions ->
             startOnlineSave(batch, issues, sessions = sessions)
         }
         headless = runner

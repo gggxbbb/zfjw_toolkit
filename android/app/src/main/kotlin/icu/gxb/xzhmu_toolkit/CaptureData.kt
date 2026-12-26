@@ -30,6 +30,7 @@ internal data class CaptureBatch(
     val plan: TeachingPlan? = null,
     val exams: ExamCapture? = null,
     val timetable: TimetableCapture? = null,
+    val calendars: Map<String, TermCalendar> = emptyMap(),
 ) {
     val isEmpty get() = grades == null && plan == null && exams == null && timetable == null
     fun contains(kind: CaptureKind) = when (kind) {

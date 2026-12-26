@@ -12,7 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class HeadlessCapture(
     context: Context,
     purpose: CapturePurpose,
-    requestedPlanId: String?,
+    data: ToolkitData?,
     private val kinds: List<CaptureKind> = CaptureKind.entries,
     save: (CaptureBatch, List<String>, CampusSessions) -> Deferred<Unit>,
 ) {
@@ -20,7 +20,7 @@ internal class HeadlessCapture(
     private val progress = MutableStateFlow(0)
     private val browser = CampusCapture(
         context.applicationContext, if (purpose == CapturePurpose.DataSync) kinds else emptyList(),
-        requestedTimetable = null, purpose = purpose, requestedPlanId = requestedPlanId,
+        requestedTimetable = null, purpose = purpose, data = data,
         onOnlineResult = { batch, issues, sessions -> saving = save(batch, issues, sessions) },
         onProgress = { progress.value++ },
     )

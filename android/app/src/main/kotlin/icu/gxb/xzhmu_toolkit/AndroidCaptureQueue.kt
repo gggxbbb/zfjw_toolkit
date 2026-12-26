@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-internal enum class BrowserStage { Idle, Fetching, Probing, Portal, Review, Failed }
+internal enum class BrowserStage { Idle, Fetching, Calendar, Probing, Portal, Review, Failed }
 
 // 每次发起请求都创建独立对象，上一项留下的点击事件只能操作原请求。
 internal class ModuleWait(val kind: CaptureKind, private val deadline: Long) {
