@@ -161,6 +161,12 @@ internal data class TimetableTerm(
     fun dateFor(week: Int, day: Int): LocalDate = monday.plusDays(((week - 1) * 7 + day - 1).toLong())
 }
 
+internal fun List<TimetableTerm>.timetableAt(today: LocalDate, selected: String?): TimetableTerm? =
+    firstOrNull { it.id == selected }
+        ?: filter { it.weekAt(today) in 1..it.weeks }.maxByOrNull(TimetableTerm::monday)
+        ?: filter { it.monday > today }.minByOrNull(TimetableTerm::monday)
+        ?: maxByOrNull(TimetableTerm::monday)
+
 internal fun validateTerm(monday: LocalDate, weeks: Int, lastWeek: Int) {
     require(monday.dayOfWeek == DayOfWeek.MONDAY) { "请选择周一作为学期起始日期" }
     require(weeks in 1..60) { "学期总周数须为 1–60" }

@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.LocalHospital
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -121,7 +123,6 @@ internal fun TimetableScreen(
     open: (Destination) -> Unit,
     openCourseProgress: (String) -> Unit,
 ) {
-    val term = data.terms.firstOrNull { it.id == model.selectedTerm } ?: data.terms.firstOrNull()
     var chooseTerm by rememberSaveable { mutableStateOf(false) }
     var chooseWeek by rememberSaveable { mutableStateOf(false) }
     var editTerm by rememberSaveable { mutableStateOf(false) }
@@ -139,6 +140,7 @@ internal fun TimetableScreen(
     var retry by remember { mutableIntStateOf(0) }
     val now by rememberTimetableTime()
     val today = now.toLocalDate()
+    val term = data.terms.timetableAt(today, model.selectedTerm)
     val actualWeek = term?.weekAt(today)
     val week = term?.let { (model.selectedWeek ?: it.weekAt(today)).coerceIn(1, it.weeks) } ?: 1
     val versions by key(term?.id) {
@@ -344,7 +346,7 @@ internal fun TimetableScreen(
     }
     data.pendingTimetables.firstOrNull { it.term == pendingTermId }?.let { pending ->
         val lastWeek = pending.sessions.lastWeek()
-        TermSettingsDialog(null, lastWeek, lastWeek, { pendingTermId = null }) { monday, weeks ->
+        TermSettingsDialog(null, lastWeek, lastWeek, { pendingTermId = null }, pending.term) { monday, weeks ->
             model.update({ configurePendingTerm(pending.term, monday, weeks) }) {
                 model.selectedTerm = pending.term
                 model.selectedWeek = null
@@ -353,7 +355,8 @@ internal fun TimetableScreen(
         }
     }
     if (chooseTerm) {
-        ToolkitPickerSheet("切换学期", data.terms, TimetableTerm::label, { chooseTerm = false }, current = term) {
+        ToolkitPickerSheet("切换学期", data.terms.sortedByDescending { it.monday }, TimetableTerm::label,
+            { chooseTerm = false }, current = term) {
             model.selectedTerm = it.id
             model.selectedWeek = null
             chooseTerm = false
@@ -418,6 +421,16 @@ internal fun TimetableScreen(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WeekSheetActionTile(Icons.Rounded.LocalHospital, "见习日程", Modifier.weight(1f)) {
+                        chooseWeek = false
+                        open(Destination.Visits)
+                    }
+                    WeekSheetActionTile(Icons.Rounded.CompareArrows, "两周对比", Modifier.weight(1f)) {
+                        chooseWeek = false
+                        open(Destination.CompareWeeks)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     WeekSheetActionTile(Icons.Rounded.CalendarMonth, "切换学期", Modifier.weight(1f)) {
                         chooseWeek = false; chooseTerm = true
                     }
@@ -444,7 +457,7 @@ internal fun TimetableScreen(
         }
     }
     if (editTerm && term != null) {
-        TermSettingsDialog(term.monday, term.configuredWeeks, current?.sessions.orEmpty().lastWeek(), { editTerm = false }) { monday, weeks ->
+        TermSettingsDialog(term.monday, term.configuredWeeks, current?.sessions.orEmpty().lastWeek(), { editTerm = false }, term.id) { monday, weeks ->
             model.update({ saveTermSettings(term.id, monday, weeks) }) { editTerm = false }
         }
     }
@@ -1048,13 +1061,18 @@ private fun dateFromPicker(millis: Long) = Instant.ofEpochMilli(millis).atOffset
 
 @Composable
 internal fun TermSettingsDialog(
-    initial: LocalDate?, count: Int, lastClassWeek: Int, close: () -> Unit, save: (LocalDate, Int) -> Unit,
+    initial: LocalDate?, count: Int, lastClassWeek: Int, close: () -> Unit, termId: String? = null, save: (LocalDate, Int) -> Unit,
 ) {
     var value by rememberSaveable { mutableStateOf(maxOf(count, lastClassWeek).toString()) }
     var date by rememberSaveable { mutableStateOf(initial?.toString()) }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val thisMonday = LocalDate.now(campusZone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val schoolMonday = when (termId) {
+        "2026/3" -> LocalDate.of(2026, 8, 31)
+        "2026/12" -> LocalDate.of(2027, 2, 22)
+        else -> null
+    }
     ToolkitBottomSheet(
         if (calendar) "选择第一周的周一" else "学期设置",
         close,
@@ -1098,6 +1116,10 @@ internal fun TermSettingsDialog(
                 Text(date ?: "选择第一周的周一")
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                if (schoolMonday != null) AssistChip(onClick = {
+                    date = schoolMonday.toString()
+                    error = null
+                }, label = { Text("徐医开学日 · ${schoolMonday.format(studyDate)}") })
                 listOf("上周一", "本周一", "下周一").forEachIndexed { index, label ->
                     AssistChip(onClick = {
                         date = thisMonday.plusWeeks(index - 1L).toString()

@@ -9,7 +9,7 @@ internal fun parseGradeHtml(html: String): List<CourseRecord> {
         val values = JSONObject()
         row.select("td[aria-describedby^=tabGrid_]").forEach { cell ->
             val field = cell.attr("aria-describedby").removePrefix("tabGrid_")
-            if (field in recordFields) values.put(field, cell.wholeText())
+            if (field in recordFields || field == "kcxzmc") values.put(field, cell.wholeText())
         }
         if (values.length() == 0) return@mapNotNull null
         CourseRecord.fromJson(values, captured = true).also { require(it.key.isNotEmpty()) { "成绩记录缺少课程代码和名称" } }
@@ -73,6 +73,8 @@ internal data class GradeStats(
     val all: GradeAggregate, val degree: GradeAggregate,
     val selectedAttemptIndices: Set<Int>,
 ) {
+    val exemptCredits get() = exempt.sumOf { it.credit ?: 0.0 }
+    val recognizedCredits get() = all.earnedCredits + exemptCredits
     val failing get() = rows.filterNot(CourseRecord::passed)
     val suspicious get() = rows.filter { row -> row.score?.let { it < 10 } == true }
 
@@ -113,17 +115,24 @@ private val sportsProjects = physicalEducation + setOf(
 )
 private val stageNumbers = listOf("1一Ⅰ１", "2二Ⅱ２", "3三Ⅲ３", "4四Ⅳ４")
 private val parenthesizedStage = Regex("""[(（](.)[)）]$""")
+private val namedSportsStage = Regex("""^((?:大学)?体育.)[(（]([^()（）]+)[)）]$""")
 
 private fun physicalEducationStage(name: String, subjects: Set<String>): Int? {
-    val course = cleanField(name).replace(parenthesizedStage, "$1")
+    val text = cleanField(name)
+    val named = namedSportsStage.matchEntire(text)
+    val course = if (named != null && named.groupValues[2] in subjects) named.groupValues[1]
+        else text.replace(parenthesizedStage, "$1")
     if (course.dropLast(1) !in subjects) return null
     val stage = stageNumbers.indexOfFirst { course.last() in it }
     return (stage + 1).takeIf { it > 0 }
 }
 
+internal fun academicSubject(name: String) =
+    physicalEducationStage(name, sportsProjects)?.let { "体育$it" } ?: cleanField(name)
+
 internal class PlanProgress(courses: List<PlannedCourse>, val stats: GradeStats) {
-    private val coursesByGrade: Map<String, List<PlannedCourse>>
-    private val gradesByCourse: Map<PlannedCourse, List<CourseRecord>>
+    val coursesByGrade: Map<String, List<PlannedCourse>>
+    val gradesByCourse: Map<PlannedCourse, List<CourseRecord>>
     val pending: List<PlannedCourse>
 
     init {
@@ -148,7 +157,7 @@ internal class PlanProgress(courses: List<PlannedCourse>, val stats: GradeStats)
         record.name.contains(query, true) || record.key.contains(query, true) ||
             coursesByGrade[record.key].orEmpty().any { it.name.contains(query, true) || it.key.contains(query, true) }
 
-    fun isDegree(course: PlannedCourse) = course.sfxwkc.contains("是") ||
+    fun isDegree(course: PlannedCourse) = CourseRecord(sfxwkc = course.sfxwkc).degree ||
         gradesByCourse[course].orEmpty().any { !it.exempt && it.degree }
 
     fun hasPassed(course: PlannedCourse) = gradesByCourse[course].orEmpty().any { !it.exempt && it.passed }

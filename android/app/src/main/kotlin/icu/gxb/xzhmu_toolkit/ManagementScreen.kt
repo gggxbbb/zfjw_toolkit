@@ -340,6 +340,7 @@ private fun PlanEditor(row: PlanRow, overrides: PlanOverrides, dismiss: () -> Un
     var credits by rememberSaveable { mutableStateOf(if (newItem) "" else item.credits.toString()) }
     var year by rememberSaveable { mutableStateOf(item.suggestedYear) }
     var term by rememberSaveable { mutableStateOf(item.suggestedTerm) }
+    var nature by rememberSaveable { mutableStateOf(item.nature) }
     var degree by rememberSaveable { mutableStateOf(CourseRecord(sfxwkc = item.sfxwkc).degree) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var disposition by rememberSaveable { mutableStateOf<String?>(null) }
@@ -368,12 +369,14 @@ private fun PlanEditor(row: PlanRow, overrides: PlanOverrides, dismiss: () -> Un
             }
             val degreeLabel = if (degree) "是" else "否"
             val next = if (raw == null) {
-                overrides.withAddition(PlannedCourse(cleanField(code), name.trim(), checkNotNull(parsed), year.trim(), term.trim(), degreeLabel), item.key)
+                overrides.withAddition(PlannedCourse(cleanField(code), name.trim(), checkNotNull(parsed), year.trim(), term.trim(),
+                    degreeLabel, nature.trim()), item.key)
             } else {
                 val fields = buildMap<String, Any> {
                     if (parsed != null && parsed != raw.credits) put("credits", parsed)
                     if (year.isNotBlank() && year.trim() != raw.suggestedYear) put("suggestedYear", year.trim())
                     if (term.isNotBlank() && term.trim() != raw.suggestedTerm) put("suggestedTerm", term.trim())
+                    if (nature.trim() != raw.nature) put("nature", nature.trim())
                     if (degree != CourseRecord(sfxwkc = raw.sfxwkc).degree) put("sfxwkc", degreeLabel)
                 }
                 overrides.withPatch(PlanCoursePatch(item.key, false, fields))
@@ -390,6 +393,7 @@ private fun PlanEditor(row: PlanRow, overrides: PlanOverrides, dismiss: () -> Un
                 InputField("学分", credits, { credits = it }, keyboard = KeyboardType.Decimal)
                 InputField("建议学年", year, { year = it })
                 InputField("建议学期", term, { term = it })
+                InputField("课程性质", nature, { nature = it })
                 DegreeSwitch(degree) { degree = it }
                 if (row.patch != null) TextButton(onClick = { disposition = "恢复原始课程" }) { Text("恢复原始课程") }
                 if (!newItem) TextButton(onClick = { disposition = if (raw == null) "删除课程" else "隐藏课程" }) {
@@ -403,16 +407,16 @@ private fun PlanEditor(row: PlanRow, overrides: PlanOverrides, dismiss: () -> Un
 @Composable
 private fun PlanInfoEditor(data: ToolkitData, dismiss: () -> Unit, save: (PlanOverrides) -> Unit) {
     var name by rememberSaveable { mutableStateOf(data.plan?.programName.orEmpty()) }
-    var credits by rememberSaveable { mutableStateOf(data.plan?.graduationCredits?.toString().orEmpty()) }
+    var credits by rememberSaveable { mutableStateOf(data.planOverrides.graduationCredits?.toString().orEmpty()) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     EditorSheet("编辑计划信息", dismiss, error, onSave = {
         val value = number(credits)?.takeIf { it.isFinite() && it > 0 }
-        if (credits.isNotBlank() && value == null && number(credits) != data.rawPlan?.graduationCredits) {
+        if (credits.isNotBlank() && value == null) {
             error = "请填写有效的毕业学分"
         } else {
             save(data.planOverrides.copy(
                 programName = name.trim().takeIf { it.isNotBlank() && it != data.rawPlan?.programName },
-                graduationCredits = value?.takeIf { it != data.rawPlan?.graduationCredits },
+                graduationCredits = value,
             ))
         }
     }) {

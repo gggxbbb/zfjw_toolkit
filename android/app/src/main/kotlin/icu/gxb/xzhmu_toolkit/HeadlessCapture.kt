@@ -13,19 +13,20 @@ internal class HeadlessCapture(
     context: Context,
     purpose: CapturePurpose,
     requestedPlanId: String?,
+    private val kinds: List<CaptureKind> = CaptureKind.entries,
     save: (CaptureBatch, List<String>, CampusSessions) -> Deferred<Unit>,
 ) {
     private var saving: Deferred<Unit>? = null
     private val progress = MutableStateFlow(0)
     private val browser = CampusCapture(
-        context.applicationContext, if (purpose == CapturePurpose.DataSync) CaptureKind.entries else emptyList(),
+        context.applicationContext, if (purpose == CapturePurpose.DataSync) kinds else emptyList(),
         requestedTimetable = null, purpose = purpose, requestedPlanId = requestedPlanId,
         onOnlineResult = { batch, issues, sessions -> saving = save(batch, issues, sessions) },
         onProgress = { progress.value++ },
     )
 
     suspend fun run(report: (List<ModuleSyncState>) -> Unit): HeadlessCaptureOutcome {
-        fun modules() = CaptureKind.entries.map { ModuleSyncState(it, browser.progress(it)) }
+        fun modules() = kinds.map { ModuleSyncState(it, browser.progress(it)) }
         try {
             browser.startHidden()
             while (browser.inProgress) {

@@ -29,7 +29,7 @@ internal enum class BackupTable(val section: String, val label: String, val fiel
 
 internal val timestamps = setOf("createdAt", "capturedAt", "checkedAt")
 private const val backupFormat = "xzhmu-toolkit-backup"
-private const val backupVersion = 3
+private const val backupVersion = 4
 private val strictJson = GsonBuilder().setStrictness(Strictness.STRICT).create()
 private val backupDatePattern = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})?""")
 
@@ -79,8 +79,8 @@ internal class BackupDocument private constructor(private val root: JSONObject) 
                     require(!data.has(table.section)) { "备份版本与数据不一致" }
                     data.put(table.section, JSONArray())
                 }
-                root.put("version", backupVersion)
             }
+            root.put("version", backupVersion)
             data.checkKeys("备份数据", BackupTable.entries.map(BackupTable::section) + "preferences")
             val ids = BackupTable.entries.associateWith { table ->
                 val unique = mutableSetOf<String>()
@@ -229,7 +229,8 @@ private fun JSONObject.boolean(key: String) {
 }
 
 private fun validateRecord(record: JSONObject) {
-    record.checkKeys("成绩记录", recordFields)
+    record.checkKeys("成绩记录", recordFields, listOf("kcxzmc"))
+    if (record.has("kcxzmc")) record.string("kcxzmc", nonempty = true)
     recordFields.filter { record.value(it) != null }.forEach { record.string(it) }
 }
 
@@ -291,13 +292,14 @@ private fun validateSession(session: JSONObject) {
 
 private fun validateCourse(course: JSONObject) {
     val fields = listOf("code", "name", "suggestedYear", "suggestedTerm", "sfxwkc")
-    course.checkKeys("计划课程", fields + "credits")
+    course.checkKeys("计划课程", fields + "credits", listOf("nature"))
+    if (course.has("nature")) course.string("nature")
     fields.forEach { course.string(it) }
     course.nonnegative("credits")
 }
 
 private fun validatePreferences(settings: JSONObject) {
-    val optional = listOf(showNonCurrentWeekCoursesFlag, showTimetableWeekendsFlag)
+    val optional = listOf(showNonCurrentWeekCoursesFlag, showTimetableWeekendsFlag, creditRequirementsKey, visitPreparationsKey)
     settings.checkKeys("设置", preferenceLabels.keys - optional.toSet(), optional)
     for (key in preferenceLabels.keys) {
         if (settings.value(key) == null) continue
@@ -309,6 +311,8 @@ private fun validatePreferences(settings: JSONObject) {
                 val value = settings.value(key)
                 require(value is Int && value >= 0 || value is Long && value >= 0) { "最近一次静默检查须为非负整数" }
             }
+            creditRequirementsKey -> readCreditRequirements(settings.getJSONObject(key))
+            visitPreparationsKey -> readVisitPreparations(settings.getJSONObject(key))
             teachingPlanKey -> {
                 val plan = settings.getJSONObject(key)
                 plan.checkKeys("教学计划", listOf("programName", "graduationCredits", "courses"), listOf("sourceId", "savedAt"))

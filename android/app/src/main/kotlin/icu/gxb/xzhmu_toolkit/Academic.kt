@@ -32,6 +32,7 @@ internal data class CourseRecord(
     val xqm: String? = null,
     val xnmmc: String? = null,
     val xqmmc: String? = null,
+    val kcxzmc: String? = null,
 ) {
     val key get() = kch?.takeIf(String::isNotEmpty) ?: kcmc.orEmpty()
     val name get() = kcmc?.takeIf(String::isNotBlank) ?: key
@@ -39,7 +40,8 @@ internal data class CourseRecord(
     val score get() = number(bfzcj) ?: number(cj)
     val gradePoint get() = number(jd) ?: score?.let { if (it >= 60) (it - 50) / 10 else 0.0 }
     val degree get() = sfxwkc.orEmpty().contains("是") || cleanField(sfxwkc) in degreeYes
-    val exempt get() = cj.orEmpty().contains("免修") || cjbz.orEmpty().contains("免修")
+    // 徐医重修报名中的“免修不免考”仍需按考试结果取得学分。
+    val exempt get() = isExemption(cj) || isExemption(cjbz)
     val passed get() = number(jd)?.let { it > 0 } ?: score?.let { it >= 60 }
         ?: (cj ?: bfzcj).orEmpty().trim().let { it in passTexts }
     val semester get() = "${xnmmc ?: "?"} 第${xqmmc ?: "?"}学期"
@@ -48,17 +50,25 @@ internal data class CourseRecord(
     val recordKey get() = RecordKey(key, xnm.orEmpty(), xqm.orEmpty())
 
     fun values() = listOf(kch, kcmc, xf, jd, bfzcj, cj, cjbz, sfxwkc, xnm, xqm, xnmmc, xqmmc)
-    fun toJson() = jsonObject(*recordFields.zip(values()).toTypedArray())
+    fun toJson() = jsonObject(*recordFields.zip(values()).toTypedArray()).apply {
+        kcxzmc?.let { put("kcxzmc", it) }
+    }
 
     companion object {
         private val degreeYes = setOf("1", "true", "Y", "y", "yes")
         private val passTexts = setOf("合格", "通过", "优秀", "良好", "中等", "及格")
+
+        private fun isExemption(text: String?): Boolean {
+            if (text == null || "免修" !in text) return false
+            return "不免考" !in cleanField(text)
+        }
 
         fun fromJson(json: JSONObject, captured: Boolean = false): CourseRecord {
             fun field(key: String) = if (captured) cleanField(json.text(key)) else json.value(key) as String?
             return CourseRecord(
                 field("kch"), field("kcmc"), field("xf"), field("jd"), field("bfzcj"), field("cj"),
                 field("cjbz"), field("sfxwkc"), field("xnm"), field("xqm"), field("xnmmc"), field("xqmmc"),
+                field("kcxzmc")?.takeIf(String::isNotBlank),
             )
         }
     }
@@ -126,12 +136,13 @@ internal data class PlannedCourse(
     val suggestedYear: String,
     val suggestedTerm: String,
     val sfxwkc: String,
+    val nature: String = "",
 ) {
     val key get() = code.ifEmpty { name }
     fun toJson() = jsonObject(
         "code" to code, "name" to name, "credits" to credits, "suggestedYear" to suggestedYear,
         "suggestedTerm" to suggestedTerm, "sfxwkc" to sfxwkc,
-    )
+    ).apply { if (nature.isNotBlank()) put("nature", nature) }
 
     companion object {
         fun fromCapture(json: JSONObject): PlannedCourse {
@@ -140,12 +151,13 @@ internal data class PlannedCourse(
                 field("kch", "kch_id", "kcdm"), field("kcmc", "kcmc_id"),
                 number(field("xf", "xf_id")) ?: 0.0, field("jyxdxnm", "jynj", "jxzxjhnj"),
                 field("jyxdxqm", "jyxq", "jxzxjhxq"), field("sfxwkc", "sfxwkc_id", "sfxw", "zyzgkcbj"),
+                field("kcxzmc", "xfyqjdmc"),
             )
         }
 
         fun fromJson(json: JSONObject) = PlannedCourse(
             json.text("code"), json.text("name"), json.optDouble("credits", 0.0), json.text("suggestedYear"),
-            json.text("suggestedTerm"), json.text("sfxwkc"),
+            json.text("suggestedTerm"), json.text("sfxwkc"), json.text("nature"),
         )
     }
 }
@@ -178,12 +190,13 @@ internal data class PlanCoursePatch(val key: String, val deleted: Boolean, val f
         sfxwkc = fields["sfxwkc"] as String? ?: course.sfxwkc,
         suggestedYear = fields["suggestedYear"] as String? ?: course.suggestedYear,
         suggestedTerm = fields["suggestedTerm"] as String? ?: course.suggestedTerm,
+        nature = fields["nature"] as String? ?: course.nature,
     )
 
     fun toJson() = jsonObject("key" to key, "deleted" to deleted, *fields.toList().toTypedArray())
 
     companion object {
-        val fieldNames = listOf("credits", "sfxwkc", "suggestedYear", "suggestedTerm")
+        val fieldNames = listOf("credits", "sfxwkc", "suggestedYear", "suggestedTerm", "nature")
         fun fromJson(json: JSONObject) = PlanCoursePatch(
             json.text("key"), json.optBoolean("deleted"),
             fieldNames.mapNotNull { field -> json.value(field)?.let { field to it } }.toMap(),

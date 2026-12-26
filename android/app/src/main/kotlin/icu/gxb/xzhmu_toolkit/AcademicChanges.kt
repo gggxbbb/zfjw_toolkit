@@ -95,7 +95,7 @@ private val gradeLabels = mapOf("cj" to "成绩", "bfzcj" to "百分制成绩", 
 private val examLabels = mapOf("time" to "考试时间", "campus" to "校区", "venue" to "考场", "method" to "考试方式",
     "note" to "备注", "examName" to "考试名称", "name" to "课程名称", "code" to "课程代码")
 private val planLabels = mapOf("name" to "课程名称", "credits" to "学分", "suggestedYear" to "建议修读学年",
-    "suggestedTerm" to "建议修读学期", "sfxwkc" to "学位课", "code" to "课程代码")
+    "suggestedTerm" to "建议修读学期", "sfxwkc" to "学位课", "code" to "课程代码", "nature" to "课程性质")
 
 private fun gradePeriodKey(
     records: List<CourseRecord>, code: (CourseRecord) -> String?, label: (CourseRecord) -> String?,
@@ -151,7 +151,10 @@ internal fun teachingPlanChanges(old: TeachingPlan, new: TeachingPlan): List<Cha
     val b = header(new)
     val fields = differences(a, b, mapOf("programName" to "专业", "graduationCredits" to "毕业学分"))
     if (fields.isNotEmpty()) add(ChangeDetail("教学计划", a, b, fields))
-    for ((oldCourse, newCourse) in matchedChanges(old.courses, new.courses, PlannedCourse::key)) {
+    val courses = matchedChanges(old.courses, new.courses, PlannedCourse::key) { before, after ->
+        before == after || before.nature.isBlank() && before.copy(nature = after.nature) == after
+    }
+    for ((oldCourse, newCourse) in courses) {
         val before = oldCourse?.toJson()
         val after = newCourse?.toJson()
         add(ChangeDetail((newCourse ?: checkNotNull(oldCourse)).name, before, after, differences(before, after, planLabels)))

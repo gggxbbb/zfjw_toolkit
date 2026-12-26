@@ -71,21 +71,23 @@ internal fun PlanGoalSummary(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            val completed = progress.stats.all.totalCredits
-            val total = plan.graduationCredits
+            val completed = progress.stats.recognizedCredits
+            val goal = data.planOverrides.graduationCredits
+            val total = goal ?: plan.courses.distinctBy(PlannedCourse::key).sumOf(PlannedCourse::credits)
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("已修 / 毕业要求", Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                Text(if (goal != null) "已获 / 毕业要求" else "已获 / 计划列出", Modifier.padding(end = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium)
                 Text("${display(completed, 1)} / ${display(total, 1)} 学分",
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
             }
             AnimatedProgress(
                 if (total > 0) (completed / total).toFloat() else 0f,
-                "毕业学分进度",
+                if (goal != null) "毕业学分进度" else "计划学分进度",
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
             )
             val target = data.goals.getValue(if (degreeOnly) Goal.DegreeTarget else Goal.TotalTarget)

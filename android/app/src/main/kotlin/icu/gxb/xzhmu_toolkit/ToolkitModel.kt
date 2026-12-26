@@ -17,13 +17,29 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
 internal class ToolkitModel(private val application: Application) : AndroidViewModel(application) {
     private val database = ToolkitDatabase.open(application)
+    var noticeAction by mutableStateOf<NoticeAction?>(null)
+    val courseAlarms = CourseAlarms(application)
+    suspend fun configureCourseNotice(enabled: Boolean, minutes: Int) = courseAlarms.configure(database, enabled, minutes)
+
+    fun refreshCourseNotice() {
+        if (courseAlarms.enabled) viewModelScope.launch(Dispatchers.IO) {
+            try {
+                courseAlarms.refresh(database)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("CourseAlarm", "更新常驻课程通知失败", error)
+                message("无法更新课程通知，请检查通知和闹钟权限")
+            }
+        }
+    }
+
     val systemCalendar = SystemCalendar(application)
     suspend fun enableCalendar() = systemCalendar.enable(database)
     suspend fun exportCalendar(kind: CalendarKind) = database.calendarFile(kind, systemCalendar.minutes(kind))
@@ -63,7 +79,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
         syncNoticeDismissed = true
     }
 
-    private val dataAccess = Mutex()
+    private val dataAccess = AcademicCaptureAccess.dataAccess
     var dormRefreshing by mutableStateOf(false)
         private set
     private val startupSyncScheduler = StartupSyncScheduler()
@@ -131,7 +147,8 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
         val stateBeforeCheck = backgroundSync
         val environment = readSyncEnvironment(settings) ?: return ManualSyncDecision.CheckFailed
         if (backgroundSync !== stateBeforeCheck || data?.syncPreferences != settings) return ManualSyncDecision.Busy
-        val decision = manualSyncDecision(settings, environment, foregroundCaptures, backgroundJob?.isActive == true)
+        val decision = manualSyncDecision(settings, environment, foregroundCaptures,
+            backgroundJob?.isActive == true || AcademicCaptureAccess.scheduled)
         when (decision) {
             ManualSyncDecision.Start -> startBackgroundSync(CapturePurpose.DataSync)
             ManualSyncDecision.SignIn -> requireSignIn()
@@ -170,6 +187,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
         }
         headless = runner
         backgroundJob = viewModelScope.launch {
+            AcademicCaptureAccess.enter(runner)
             try {
                 val outcome = runner.run { progress ->
                     if (capturing) backgroundSync = backgroundSync.copy(modules = progress.map { module ->
@@ -204,6 +222,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
                 Log.w("Toolkit", "静默同步失败", error)
                 backgroundSync = backgroundSync.copy(status = SyncIndicatorStatus.PartialOrFailed, issues = (unresolved + "静默同步失败，请重试").distinct())
             } finally {
+                AcademicCaptureAccess.leave(runner)
                 if (headless === runner) headless = null
             }
         }
@@ -260,7 +279,8 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
         }
     }
 
-    private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true
+    private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true &&
+        !AcademicCaptureAccess.scheduled
 
     fun startOnlineSave(
         batch: CaptureBatch, issues: List<String>, checkedAt: Long = Instant.now().epochSecond,
@@ -287,13 +307,17 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
     private fun recordOnlineResult(
         summaries: Map<CaptureKind, String>, checkedAt: Long, issues: List<String>, sessions: CampusSessions,
     ) {
+        if (sessions.academic == SessionHealth.Valid) {
+            AcademicNotifications(application).cancel(loginNoticeId)
+            ModuleSchedule(application).clearLoginRequests()
+        }
         val attempted = summaries.keys + CaptureKind.entries.filter { kind -> issues.any { it.startsWith("${kind.label}：") } }
         val unresolved = backgroundSync.issues.filter { message ->
             CaptureKind.entries.any { it !in attempted && message.startsWith("${it.label}：") }
         } + issues
         backgroundSync = backgroundSync.copy(
             status = when {
-                sessions.portal == SessionHealth.Expired -> SyncIndicatorStatus.NeedsAuth
+                sessions.portal == SessionHealth.Expired || sessions.portal == SessionHealth.NotSignedIn -> SyncIndicatorStatus.NeedsAuth
                 unresolved.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
                 else -> SyncIndicatorStatus.UpToDate
             },
@@ -326,16 +350,37 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
     }
 
     fun enterForegroundCapture() {
+        AcademicCaptureAccess.enter(this)
         cancelBackgroundSync()
         foregroundCaptures++
     }
 
     fun leaveForegroundCapture() {
         foregroundCaptures--
+        if (foregroundCaptures == 0) AcademicCaptureAccess.leave(this)
     }
 
     init {
         refresh()
+        viewModelScope.launch {
+            AcademicCaptureAccess.reports.collect { report ->
+                try {
+                    dataAccess.withLock {
+                        if (report.summaries.isNotEmpty()) data = withContext(Dispatchers.IO) { store.load() }
+                        recordOnlineResult(report.summaries, report.checkedAt, report.issues, report.sessions)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e("ModuleSync", "读取定时同步结果失败", error)
+                    message("读取定时同步结果失败，请重新打开应用")
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            database.invalidationTracker.createFlow("timetable_terms", "timetable_snapshots", emitInitialState = false)
+                .collect { refreshCourseNotice() }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             database.invalidationTracker.createFlow("timetable_terms", "timetable_snapshots", "exam_schedules")
                 .collect {
@@ -361,7 +406,15 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
     }
 
     fun update(operation: suspend ToolkitStore.() -> Unit, onSuccess: () -> Unit = {}) =
-        run({ store.operation(); store.load() }, onSuccess = { data = it; onSuccess() })
+        run({ store.operation(); store.load() }, onSuccess = { latest ->
+            val previous = data
+            data = latest
+            if (previous?.visitPreparations != latest.visitPreparations) refreshCourseNotice()
+            if (latest.unreadChanges.size < previous?.unreadChanges.orEmpty().size) {
+                AcademicNotifications(application).postChanges(latest.unreadChanges.map { it.kind }, refreshOnly = true)
+            }
+            onSuccess()
+        })
 
     fun setting(key: String, value: Any?, onSuccess: () -> Unit = {}) =
         update({ setSetting(key, value) }, onSuccess)
@@ -391,6 +444,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
     }
 
     override fun onCleared() {
+        AcademicCaptureAccess.leave(this)
         headless?.close()
         database.close()
     }

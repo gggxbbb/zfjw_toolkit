@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.Update
 import androidx.room.Upsert
 import androidx.room.withTransaction
 import org.json.JSONArray
@@ -34,6 +35,8 @@ internal const val autoSyncIntervalHoursKey = "sync.auto_interval_hours"
 internal const val keepSessionAliveFlag = "sync.keep_session_alive"
 internal const val backgroundSyncWifiOnlyFlag = "sync.wifi_only"
 internal const val lastSilentSyncAtKey = "sync.last_silent_at"
+internal const val creditRequirementsKey = "academic.credit_requirements"
+internal const val visitPreparationsKey = "timetable.visit_preparations"
 
 internal enum class Goal(val key: String, val label: String, val default: Double) {
     TotalTarget("jwgpa.targetGPA", "总 GPA 目标", 3.0),
@@ -50,6 +53,7 @@ internal val preferenceLabels = mapOf(
     autoSyncOnLaunchFlag to "启动时自动静默同步", autoSyncIntervalHoursKey to "自动同步间隔",
     keepSessionAliveFlag to "启动时静默刷新登录态", backgroundSyncWifiOnlyFlag to "仅在 Wi-Fi 下后台联网",
     lastSilentSyncAtKey to "最近一次静默检查",
+    creditRequirementsKey to "分类学分要求", visitPreparationsKey to "见习准备",
 ) + Goal.entries.associate { it.key to it.label }
 
 @Entity(tableName = "profiles")
@@ -119,6 +123,7 @@ internal interface ToolkitDao {
 
     @Insert suspend fun insertProfiles(profiles: List<Profile>)
     @Insert suspend fun insertGrades(snapshots: List<GradeSnapshot>)
+    @Update suspend fun updateSnapshot(snapshot: GradeSnapshot)
     @Insert suspend fun insertVersions(snapshots: List<StoredTimetable>)
     @Upsert suspend fun putTerms(terms: List<StoredTerm>)
     @Upsert suspend fun putSetting(setting: Setting)
@@ -220,6 +225,15 @@ internal abstract class ToolkitDatabase : RoomDatabase() {
     companion object {
         fun open(context: Context): ToolkitDatabase =
             Room.databaseBuilder(context.applicationContext, ToolkitDatabase::class.java, "xzhmu-toolkit.db").build()
+
+        suspend fun <T> withDatabase(context: Context, work: suspend (ToolkitDatabase) -> T): T {
+            val db = open(context)
+            try {
+                return work(db)
+            } finally {
+                db.close()
+            }
+        }
     }
 }
 
@@ -239,6 +253,8 @@ internal data class ToolkitData(
     val unreadChanges: List<AcademicChange> = emptyList(),
     val pendingTimetables: List<PendingTimetable> = emptyList(),
     val lastModuleChecks: Map<CaptureKind, ModuleSyncState> = emptyMap(),
+    val creditRequirements: Map<CreditGroup, Double> = emptyMap(),
+    val visitPreparations: Map<String, VisitPreparation> = emptyMap(),
 ) {
     val grades = recordOverrides.applyTo(rawGrades)
     val stats = if (gradeHistory.isEmpty() && grades.isEmpty()) null else computeStats(grades)
@@ -281,6 +297,8 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
             dynamicColorEnabled = settings.optBoolean(dynamicColorFlag, true),
             showNonCurrentWeekCourses = settings.optBoolean(showNonCurrentWeekCoursesFlag, false),
             showTimetableWeekends = settings.optBoolean(showTimetableWeekendsFlag, true),
+            creditRequirements = readCreditRequirements(settings.optJSONObject(creditRequirementsKey)),
+            visitPreparations = readVisitPreparations(settings.optJSONObject(visitPreparationsKey)),
             syncPreferences = SyncPreferences(
                 autoOnLaunch = settings.optBoolean(autoSyncOnLaunchFlag, false),
                 intervalHours = settings.optInt(autoSyncIntervalHoursKey, 12),
@@ -308,6 +326,24 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
 
     suspend fun saveGoals(goals: Map<Goal, Double?>) = db.withTransaction {
         goals.forEach { (goal, value) -> setSetting(goal.key, value) }
+    }
+
+    suspend fun saveCreditRequirements(total: Double?, categories: Map<CreditGroup, Double>) = db.withTransaction {
+        require(total == null || total.isFinite() && total > 0)
+        val overrides = PlanOverrides.fromJson(settings().optJSONObject(planOverridesKey))
+        setSetting(planOverridesKey, overrides.copy(graduationCredits = total).toJson())
+        val requirements = JSONObject()
+        categories.forEach { (group, value) ->
+            require(value.isFinite() && value >= 0)
+            requirements.put(group.name, value)
+        }
+        setSetting(creditRequirementsKey, requirements.takeIf { categories.isNotEmpty() })
+    }
+
+    suspend fun savePreparation(id: String, preparation: VisitPreparation?) = db.withTransaction {
+        val all = settings().optJSONObject(visitPreparationsKey) ?: JSONObject()
+        if (preparation == null) all.remove(id) else all.put(id, preparation.toJson())
+        setSetting(visitPreparationsKey, all.takeIf { it.length() > 0 })
     }
 
     suspend fun saveExams(capture: ExamCapture) {
@@ -352,14 +388,21 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
     }
 
     private suspend fun applyGrades(records: List<CourseRecord>, at: Long): String {
-        val previous = dao.gradeHistory(defaultProfile).firstOrNull()
+        val previous = dao.gradeHistory(defaultProfile).firstOrNull()?.let { checkNotNull(dao.gradeSnapshot(it.id, defaultProfile)) }
         val changes = previous?.let {
             val overrides = RecordOverrides.fromJson(settings().optJSONObject(recordOverridesKey))
-            gradeChanges(gradesFor(it.id), records, overrides)
+            gradeChanges(it.records, records, overrides)
         }.orEmpty()
         if (previous == null || changes.isNotEmpty()) {
             dao.ensureProfile(Profile(defaultProfile, "默认档案", at))
             dao.insertGrades(listOf(GradeSnapshot(UUID.randomUUID().toString(), defaultProfile, "webview", at, records)))
+        } else {
+            // 为旧快照补齐课程性质，保留记录顺序、采集时间和历史标识。
+            val categories = records.groupBy(CourseRecord::recordKey).mapValues { (_, rows) ->
+                rows.mapNotNull(CourseRecord::kcxzmc).distinct().singleOrNull()
+            }
+            val enriched = previous.records.map { it.copy(kcxzmc = categories[it.recordKey] ?: it.kcxzmc) }
+            if (enriched != previous.records) dao.updateSnapshot(previous.copy(records = enriched))
         }
         return if (previous == null) "已保存 ${records.size} 条成绩" else recordChanges(CaptureKind.Grades, null, at, changes)
     }
@@ -369,8 +412,12 @@ internal class ToolkitStore(private val db: ToolkitDatabase) {
         val changes = old?.let { teachingPlanChanges(it, plan) }.orEmpty()
         if (old == null || changes.isNotEmpty()) {
             setSetting(teachingPlanKey, plan.copy(savedAt = at).toJson())
-        } else if (old.sourceId != plan.sourceId) {
-            setSetting(teachingPlanKey, old.copy(sourceId = plan.sourceId).toJson())
+        } else if (old.sourceId != plan.sourceId || old.courses.any { it.nature.isBlank() }) {
+            val byKey = plan.courses.associateBy(PlannedCourse::key)
+            val enriched = old.copy(sourceId = plan.sourceId, courses = old.courses.map { course ->
+                if (course.nature.isBlank()) course.copy(nature = byKey[course.key]?.nature.orEmpty()) else course
+            })
+            if (old != enriched) setSetting(teachingPlanKey, enriched.toJson())
         }
         return if (old == null) "已保存教学计划" else recordChanges(CaptureKind.Plan, null, at, changes)
     }

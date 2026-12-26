@@ -250,7 +250,7 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
     }
     pendingTerms.firstOrNull { it.term == configuringTerm }?.let { term ->
         val lastCourseWeek = term.sessions.lastWeek()
-        TermSettingsDialog(null, lastCourseWeek, lastCourseWeek, { configuringTerm = null }) { date, weeks ->
+        TermSettingsDialog(null, lastCourseWeek, lastCourseWeek, { configuringTerm = null }, term.term) { date, weeks ->
             model.update({ configurePendingTerm(term.term, date, weeks) }) { configuringTerm = null }
         }
     }

@@ -1,5 +1,6 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -31,10 +32,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
@@ -53,11 +56,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -278,7 +283,7 @@ internal fun HomeScreenContent(
         }
     }
     data.pendingTimetables.firstOrNull { it.term == configure }?.let { pending ->
-        TermSettingsDialog(null, pending.sessions.lastWeek(), pending.sessions.lastWeek(), { configure = null }) { monday, weeks ->
+        TermSettingsDialog(null, pending.sessions.lastWeek(), pending.sessions.lastWeek(), { configure = null }, pending.term) { monday, weeks ->
             model.update({ configurePendingTerm(pending.term, monday, weeks) }) { configure = null }
         }
     }
@@ -745,11 +750,13 @@ private fun examCountdown(days: Long) = when (days) {
 @Composable
 internal fun ExamsScreen(
     data: ToolkitData,
+    model: ToolkitModel,
     open: (Destination) -> Unit,
     back: () -> Unit,
 ) {
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
     var pick by rememberSaveable { mutableStateOf(false) }
+    var tool by rememberSaveable { mutableStateOf<ExamTool?>(null) }
     var expandPast by rememberSaveable(choice) { mutableStateOf(false) }
     val now by produceState(LocalDateTime.now(campusZone)) {
         while (true) {
@@ -762,9 +769,31 @@ internal fun ExamsScreen(
     }
     val today = now.toLocalDate()
     val exams = schedule?.exams.orEmpty().sortedBy { it.start ?: LocalDateTime.MAX }
-    val upcoming = exams.filter { it.end?.isAfter(now) == true }
-    val past = exams.filter { it.end?.let { end -> end <= now } == true }
-    val pending = exams.filter { it.start == null }
+    val upcoming = exams.filter { it.scheduled && it.end?.isAfter(now) == true }
+    val past = exams.filter { it.scheduled && it.end?.let { end -> end <= now } == true }
+    val pending = exams.filterNot(Exam::scheduled)
+    var preselected by rememberSaveable(schedule?.id, schedule?.exams) { mutableStateOf<List<Int>?>(null) }
+    if (tool != null && schedule != null && exams.isNotEmpty()) {
+        val close: () -> Unit = { tool = if (tool == ExamTool.WeekShare) ExamTool.Week else null }
+        BackHandler(onBack = close)
+        key(schedule.id, schedule.exams) {
+            val holder = rememberSaveableStateHolder()
+            when (tool) {
+                ExamTool.Week -> holder.SaveableStateProvider("week") {
+                    ExamWeekScreen(schedule, data, model, now, close) { monday ->
+                        preselected = monday?.let {
+                            exams.indices.filter { i -> exams[i].scheduled && exams[i].start?.toLocalDate()?.monday() == monday }
+                        }
+                        tool = ExamTool.WeekShare
+                    }
+                }
+                ExamTool.Share, ExamTool.WeekShare, ExamTool.SingleShare -> ExamShareScreen(
+                    schedule, exams, model, preselected, tool == ExamTool.SingleShare, close)
+                null -> Unit
+            }
+        }
+        return
+    }
     ToolkitScreen("考表", back, actions = {
         IconButton(onClick = { open(Destination.CaptureExams) }) { Icon(Icons.Rounded.Sync, "同步考表") }
     }) { padding ->
@@ -789,12 +818,29 @@ internal fun ExamsScreen(
                         }
                     }
                 }
-                if (exams.isEmpty()) item { Text("本学期暂无考试安排") }
+                if (exams.isEmpty()) item { Text("本学期暂无考试安排") } else item {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudyAction("考试周", Icons.Rounded.DateRange, Modifier.weight(1f)) {
+                            choice = schedule.id
+                            tool = ExamTool.Week
+                        }
+                        StudyAction("分享考表", Icons.Rounded.Share, Modifier.weight(1f)) {
+                            choice = schedule.id
+                            preselected = null
+                            tool = ExamTool.Share
+                        }
+                    }
+                }
+                val shareExam: (Exam) -> Unit = { exam ->
+                    choice = schedule.id
+                    preselected = listOf(exams.indexOf(exam))
+                    tool = ExamTool.SingleShare
+                }
                 for ((label, rows) in listOf("即将考试" to upcoming, "时间待定" to pending)) {
                     if (rows.isEmpty()) continue
                     item { Heading(label) }
                     items(rows.size) { index ->
-                        ExamCard(rows[index], today)
+                        ExamCard(rows[index], today, shareExam)
                     }
                 }
                 if (past.isNotEmpty()) {
@@ -809,7 +855,7 @@ internal fun ExamsScreen(
                             )
                         }
                     }
-                    if (expandPast) items(past.size) { index -> ExamCard(past[past.lastIndex - index], today, ended = true) }
+                    if (expandPast) items(past.size) { index -> ExamCard(past[past.lastIndex - index], today, shareExam, ended = true) }
                 }
             }
         }
@@ -820,8 +866,10 @@ internal fun ExamsScreen(
     }
 }
 
+private enum class ExamTool { Week, Share, WeekShare, SingleShare }
+
 @Composable
-private fun ExamCard(exam: Exam, today: LocalDate, ended: Boolean = false) {
+private fun ExamCard(exam: Exam, today: LocalDate, share: (Exam) -> Unit, ended: Boolean = false) {
     val start = exam.start
     val days = start?.let { ChronoUnit.DAYS.between(today, it.toLocalDate()).coerceAtLeast(0) }
     val tone = when (days) {
@@ -839,13 +887,18 @@ private fun ExamCard(exam: Exam, today: LocalDate, ended: Boolean = false) {
                 if (start != null) IconLine(Icons.Rounded.AccessTime, "${relativeDate(start, today)}–${exam.end?.format(shortTime).orEmpty()}")
                 IconLine(Icons.Rounded.LocationOn, exam.location.ifBlank { "考场待定" })
             }
-            if (!ended && days != null) {
-                val colors = tone.colors()
-                Surface(shape = MaterialTheme.shapes.small, color = colors.container, contentColor = colors.onContainer) {
-                    Text(examCountdown(days), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.titleSmall)
+            Column(horizontalAlignment = Alignment.End) {
+                if (!ended && days != null) {
+                    val colors = tone.colors()
+                    Surface(shape = MaterialTheme.shapes.small, color = colors.container, contentColor = colors.onContainer) {
+                        Text(examCountdown(days), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.titleSmall)
+                    }
+                } else if (!ended) StatusPill("时间待定")
+                IconButton({ share(exam) }) {
+                    Icon(Icons.Rounded.Share, "分享${exam.name}考试", tint = MaterialTheme.colorScheme.primary)
                 }
-            } else if (!ended) StatusPill("时间待定")
+            }
         }
         if (exam.note.isNotBlank()) Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
             IconLine(Icons.AutoMirrored.Rounded.Notes, exam.note, Modifier.fillMaxWidth().padding(10.dp))

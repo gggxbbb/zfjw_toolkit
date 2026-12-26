@@ -1,0 +1,279 @@
+package icu.gxb.xzhmu_toolkit
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import java.time.Instant
+import java.time.LocalDate
+
+class StudyToolsUiTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val model get() = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
+    private val term = "2026/3"
+    private val title = "2026-2027 学年第一学期"
+    private val monday = LocalDate.now(campusZone).monday()
+    private lateinit var db: ToolkitDatabase
+    private lateinit var store: ToolkitStore
+    private var backup: BackupDocument? = null
+
+    @Before fun prepare() {
+        db = ToolkitDatabase.open(compose.activity)
+        store = ToolkitStore(db)
+        compose.waitUntil(12_000) { compose.onAllNodesWithContentDescription("成绩").fetchSemanticsNodes().isNotEmpty() }
+        val initial = runBlocking { store.load() }
+        assumeTrue(initial.rawGrades.isEmpty() && initial.terms.isEmpty() && initial.exams.isEmpty() && initial.rawPlan == null)
+        fun exam(code: String, name: String, days: Long, time: String, room: String) =
+            Exam(code, name, "${monday.plusDays(days)}($time)", room, "主校区", "期末考试", "携带学生证", "闭卷")
+        val exams = listOf(
+            exam("301", "药理学", -3, "09:00-11:00", "教学楼 101"),
+            exam("302", "内科学", 7, "09:00-11:00", "博学楼 302"),
+            exam("303", "外科学", 7, "14:00-16:00", "博学楼 203"),
+            exam("304", "儿科学", 9, "10:00-11:30", "教学楼 201"),
+            exam("305", "医学统计学", 14, "09:00-10:30", "图书馆 101"),
+        )
+        val sessions = listOf(
+            ClassSession("药理学", 1, 1, 1, 2),
+            ClassSession("医学影像学", 1, 2, 3, 4),
+            ClassSession("内科学", 2, 2, 1, 2, teacher = "张老师", location = "教学楼 101"),
+            ClassSession("外科学", 2, 3, 3, 4, location = "实验楼 202"),
+            ClassSession("内科学", 3, 2, 3, 4, teacher = "张老师", location = "教学楼 301"),
+            ClassSession("儿科学", 3, 4, 6, 7, TeachingType.values.single { it.label == "见习" },
+                "王老师", "徐医附院 · 儿科门诊", group = "第二组"),
+            ClassSession("医学统计学", 3, 1, 8, 9, location = "计算机中心"),
+        )
+        val plan = TeachingPlan("临床医学", 24.0, listOf(
+            PlannedCourse("101", "人体解剖学", 3.0, "2026", "1", "是", "必修"),
+            PlannedCourse("201", "体育1", 1.0, "2026", "1", "否", "必修"),
+            PlannedCourse("302", "内科学", 5.0, "2026", "1", "是", "必修"),
+            PlannedCourse("305", "医学统计学", 2.0, "2026", "1", "否", "限选"),
+        ))
+        runBlocking {
+            backup = store.exportBackup()
+            store.saveGrades("manual", listOf(
+                CourseRecord(kch = "101", kcmc = "人体解剖学", xf = "3", cj = "88", sfxwkc = "是",
+                    xnm = "2026", xqm = "3", kcxzmc = "必修"),
+                CourseRecord(kch = "202", kcmc = "体育1（羽毛球）", xf = "1", cj = "免修",
+                    xnm = "2026", xqm = "3", kcxzmc = "必修"),
+            ))
+            store.setSetting(teachingPlanKey, plan.toJson())
+            store.applyOnlineCapture(CaptureBatch(timetable = TimetableCapture(term, title, sessions),
+                exams = ExamCapture(term, title, exams)), Instant.now().epochSecond)
+            store.configurePendingTerm(term, monday.minusWeeks(1), 6)
+        }
+        compose.runOnUiThread {
+            model.selectTimetableWeek(term, 2)
+            model.refresh()
+        }
+        compose.waitForIdle()
+    }
+
+    @After fun restore() {
+        if (!::db.isInitialized) return
+        try {
+            backup?.let { runBlocking { store.restoreBackup(store.previewBackup(it), true) } }
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun text(label: String): SemanticsNodeInteraction {
+        compose.waitUntil(8_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onNodeWithText(label)
+    }
+
+    private fun button(label: String): SemanticsNodeInteraction {
+        compose.waitUntil(8_000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onNodeWithContentDescription(label)
+    }
+
+    private fun scroll(tag: String, label: String): SemanticsNodeInteraction {
+        compose.onNodeWithTag(tag).performScrollToNode(hasText(label))
+        return text(label).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun openTools(label: String) {
+        compose.onNodeWithTag("成绩内容").performScrollToKey("academic-tools")
+        text(label).assertIsDisplayed().performClick()
+    }
+
+    private fun timetableAction(label: String) {
+        button("课表更多选项").performClick()
+        text(label).performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    private fun shot(label: String) {
+        compose.waitForIdle()
+        captureReviewScreen("study-$label")
+    }
+
+    @Test fun reconcilesCreditsCalculatesScoreAndListsUnpostedCourses() {
+        button("成绩").performClick()
+        scroll("成绩内容", "已获 / 计划列出")
+        text("4.0 / 11.0 学分").assertIsDisplayed()
+        button("教学计划管理").performScrollTo().performClick()
+        text("编辑计划信息").performClick()
+        text("毕业学分").performScrollTo().performTextReplacement("24")
+        text("保存").performClick()
+        compose.waitUntil(5_000) { runBlocking { store.load().planOverrides.graduationCredits == 24.0 } }
+        button("返回").performClick()
+        scroll("成绩内容", "已获 / 毕业要求")
+        text("4.0 / 24.0 学分").assertIsDisplayed()
+        scroll("成绩内容", "含免修 1.0 · 学位 3.0")
+        openTools("学分核对")
+        text("已获学分").assertIsDisplayed()
+        text("含免修 1.0 学分").assertIsDisplayed()
+        button("设置学分要求").performClick()
+        text("毕业总学分").performScrollTo().performTextReplacement("180")
+        text("公选最低学分").performScrollTo().performTextReplacement("8")
+        text("保存").performClick()
+        compose.waitUntil(8_000) { compose.onAllNodesWithText("距总学分要求", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(8.0, runBlocking { store.load().creditRequirements.getValue(CreditGroup.Public) }, 0.0)
+        shot("credits")
+        text("核对 1 门必修课").performScrollTo().performClick()
+        text("内科学").assertIsDisplayed()
+        text("未修").assertIsDisplayed()
+        shot("requirements")
+        button("关闭必修课核对").performClick()
+        scroll("学分核对内容", "成绩课程 · 体育1（羽毛球）")
+        text("体育1").assertIsDisplayed()
+        shot("courses")
+        button("返回").performClick()
+        openTools("成绩反推")
+        text("平时分").performTextReplacement("80")
+        text("47 分").assertIsDisplayed()
+        text("平时 50%").performClick()
+        text("40 分").assertIsDisplayed()
+        shot("score")
+        button("返回").performClick()
+        openTools("待出分")
+        text("待出分 2 门").assertIsDisplayed()
+        text("药理学").assertIsDisplayed()
+        scroll("待出分内容", "医学影像学")
+        shot("awaiting")
+    }
+
+    @Test fun setsTheNextSemesterFromTheUniversityTeachingCalendar() {
+        val spring = TimetableCapture("2026/12", "2026-2027 学年第二学期", listOf(ClassSession("病理学", 1, 1, 1, 2)))
+        runBlocking {
+            store.applyOnlineCapture(CaptureBatch(timetable = spring), Instant.now().epochSecond)
+        }
+        compose.runOnUiThread { model.refresh() }
+        button("课表").performClick()
+        button("设置${spring.label}开学日期").performScrollTo().performClick()
+        text("徐医开学日 · 2月22日").performScrollTo().performClick()
+        text("2027-02-22").assertIsDisplayed()
+        text("确认").performClick()
+        compose.waitUntil(8_000) { runBlocking { store.load().terms.any { it.id == spring.term } } }
+        val saved = runBlocking { store.load().terms.single { it.id == spring.term } }
+        assertEquals(LocalDate.of(2027, 2, 22), saved.dateFor(1, 1))
+    }
+
+    @Test fun editsVisitChecklistAndComparesAdjacentWeeks() {
+        button("课表").performClick()
+        timetableAction("见习日程")
+        text("添加见习准备").performClick()
+        text("集合时间与地点").performTextReplacement("13:40 门诊楼大厅")
+        text("白大褂").performClick()
+        text("听诊器").performClick()
+        text("保存").performClick()
+        text("编辑见习准备")
+        scroll("见习内容", "白大褂").performClick()
+        compose.waitUntil(8_000) { runBlocking { store.load().visitPreparations.values.singleOrNull()?.items?.first()?.ready == true } }
+        text("白大褂").assertIsOn()
+        shot("visits")
+        scroll("见习内容", "查看第 3 周").performClick()
+        button("选择教学周，当前第 3 周")
+        timetableAction("两周对比")
+        text("对比本周与下周").performScrollTo().performClick()
+        text("第 2 周 → 第 3 周").assertIsDisplayed()
+        text("调整 1").performClick()
+        scroll("两周对比内容", "内科学")
+        shot("compare")
+        button("向后一周").performClick()
+        text("第 3 周 → 第 4 周").assertIsDisplayed()
+    }
+
+    @Test fun browsesExamWeekAndPreviewsSelectedSeats() {
+        button("课表").performClick()
+        timetableAction("查看完整考表")
+        compose.onNodeWithTag("考表内容").performScrollToNode(hasContentDescription("分享内科学考试"))
+        button("分享内科学考试").performScrollTo().performClick()
+        compose.waitUntil(8_000) {
+            compose.onAllNodes(hasContentDescription("内科学 ${monday.plusDays(7).dayTitle}", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        button("保存图片").assertIsEnabled()
+        compose.onNode(hasContentDescription("外科学", substring = true)).assertDoesNotExist()
+        button("返回").performClick()
+        scroll("考表内容", "考试周").performClick()
+        text("09:00–11:00").assertIsDisplayed()
+        button("${monday.plusDays(13).dayTitle}，0 场考试").assertIsDisplayed()
+        shot("week")
+        scroll("考试周内容", "距上一场结束 3 小时")
+        compose.onNodeWithTag("考试周内容").performScrollToNode(hasText("可复习", substring = true))
+        shot("interval")
+        button("下一个考试周").performScrollTo().assertIsDisplayed().performClick()
+        text("09:00–10:30").assertIsDisplayed()
+        button("分享考表").performClick()
+        text("已选 1 场").assertIsDisplayed()
+        text("在卡片中显示座位号").assertIsOff()
+        scroll("分享考表内容", "医学统计学").assertIsOn()
+        button("返回").performClick()
+        text("09:00–10:30").assertIsDisplayed()
+        button("返回").performClick()
+        scroll("考表内容", "分享考表").performClick()
+        text("在卡片中显示座位号").assertIsOff().performClick()
+        text("取消全选").performClick()
+        scroll("分享考表内容", "内科学").performClick()
+        scroll("分享考表内容", "座位号（选填）").performTextReplacement("15")
+        shot("select")
+        text("预览 (1)").performClick()
+        button("分享图片")
+        compose.waitUntil(8_000) { compose.onAllNodes(hasContentDescription("座位 15", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        button("保存图片").assertIsEnabled()
+        shot("card")
+        text("重新选择场次").performClick()
+        text("在卡片中显示座位号").performClick()
+        text("预览 (1)").performClick()
+        compose.waitUntil(8_000) { compose.onAllNodes(hasContentDescription("内科学", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription("座位 15", substring = true)).assertDoesNotExist()
+    }
+
+    @Test fun configuresSchedulingAndNotificationLeadTime() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("studyDevice") == "isolated")
+        val schedule = ModuleSchedule(compose.activity)
+        val alarms = CourseAlarms(compose.activity)
+        assumeTrue(!alarms.enabled && schedule.interval(CaptureKind.Timetable) == 0)
+        try {
+            button("设置").performClick()
+            scroll("设置内容", "按模块定时同步").performClick()
+            text("课表").performClick()
+            text("每 3 小时").performScrollTo().performClick()
+            compose.waitUntil(8_000) { schedule.interval(CaptureKind.Timetable) == 180 }
+            shot("sync")
+            text("课表").performClick()
+            text("课表同步频率")
+            compose.onNode(hasText("关闭") and !hasAnyAncestor(hasTestTag("定时同步内容"))).performScrollTo().performClick()
+            compose.waitUntil(8_000) { schedule.interval(CaptureKind.Timetable) == 0 }
+            button("返回").performClick()
+            scroll("设置内容", "常驻课程通知")
+            button("常驻课程通知").performClick()
+            compose.waitUntil(8_000) { alarms.enabled }
+            scroll("设置内容", "开始显示").performClick()
+            text("提前 5 分钟").performClick()
+            compose.waitUntil(8_000) { alarms.minutes == 5 }
+            scroll("设置内容", "课程提醒")
+            shot("notifications")
+            button("常驻课程通知").performScrollTo().assertIsDisplayed().performClick()
+            compose.waitUntil(8_000) { !alarms.enabled }
+        } finally {
+            runBlocking { alarms.configure(db, false, 10) }
+            if (schedule.interval(CaptureKind.Timetable) > 0) schedule.configure(CaptureKind.Timetable, 0)
+        }
+    }
+}

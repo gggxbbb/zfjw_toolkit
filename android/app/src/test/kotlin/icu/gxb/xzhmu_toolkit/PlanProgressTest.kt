@@ -50,6 +50,16 @@ class PlanProgressTest {
     }
 
     @Test
+    fun numberedPeWithProjectInParenthesesMatchesOnlyTheSameStage() {
+        val record = projects.first().copy(kcmc = "体育1（羽毛球）", cj = "80")
+        val progress = PlanProgress(pe, computeStats(listOf(record)))
+        assertEquals(pe.drop(1), progress.pending)
+        assertEquals("体育1", academicSubject(record.name))
+        assertEquals("体育2", academicSubject("大学体育Ⅱ(乒乓球)"))
+        assertEquals("体育2（理论）", academicSubject("体育2（理论）"))
+    }
+
+    @Test
     fun unnumberedProjectsAndAmbiguousPlanStagesRemainUnassigned() {
         val duplicate = pe[0].copy(code = "", name = "大学体育（Ⅰ）")
         val plan = pe + duplicate

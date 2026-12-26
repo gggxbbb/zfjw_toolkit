@@ -139,8 +139,8 @@ private fun GradesScreen(
         actions = {
             if (data.grades.isNotEmpty()) IconButton(onClick = {
                 scope.launch {
-                    // 有成绩时，筛选栏前的概览和图表在宽屏占两行，在窄屏占五行。
-                    list.scrollToItem(if (twoColumns) 2 else 5)
+                    // 概览、成绩工具和图表之后是筛选栏。
+                    list.scrollToItem(if (twoColumns) 3 else 6)
                     search.requestFocus()
                     keyboard?.show()
                 }
@@ -170,6 +170,7 @@ private fun GradesScreen(
                     item(key = "plan-goal") { PlanGoalSummary(data, progress, degreeOnly, open) { editGoals = true } }
                 }
             }
+            item(key = "academic-tools") { AcademicActions(open) }
             if (data.stats != null) {
                 val chart: @Composable () -> Unit = { GradeTrend(semesters, data.goals, degreeOnly) }
                 val distribution: @Composable () -> Unit = {
@@ -488,8 +489,11 @@ private fun GradeOverview(stats: GradeStats, latest: GradeHistoryEntry?) {
                 Text("算术均分 ${display(stats.all.average, 1)}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            BentoStatTile("已获学分", display(stats.all.earnedCredits, 1), Icons.Rounded.School, Modifier.weight(1f).fillMaxHeight()) {
-                Text("已修 ${display(stats.all.totalCredits, 1)} · 学位 ${display(stats.degree.earnedCredits, 1)}",
+            BentoStatTile("已获学分", display(stats.recognizedCredits, 1), Icons.Rounded.School, Modifier.weight(1f).fillMaxHeight()) {
+                val detail = if (stats.exemptCredits > 0) "含免修 ${display(stats.exemptCredits, 1)}"
+                    else "已修 ${display(stats.all.totalCredits, 1)}"
+                val degreeCredits = stats.degree.earnedCredits + stats.exempt.filter(CourseRecord::degree).sumOf { it.credit ?: 0.0 }
+                Text("$detail · 学位 ${display(degreeCredits, 1)}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

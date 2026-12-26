@@ -100,7 +100,8 @@ internal fun SettingsScreen(data: ToolkitData, model: ToolkitModel, open: (Desti
                     ThemePreview(supportsDynamicColor && data.dynamicColorEnabled)
                 }
             }
-            item { SyncSettings(data.syncPreferences, model) }
+            item { SyncSettings(data.syncPreferences, model) { open(Destination.ModuleSync) } }
+            item { CourseNoticeSettings(model) }
             item { CalendarSettings(model) }
             item {
                 SettingsGroup("宿舍电量") {
@@ -203,9 +204,12 @@ internal fun GpaGoalsEditorSheet(data: ToolkitData, model: ToolkitModel, dismiss
 }
 
 @Composable
-private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel) {
+private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel, schedule: () -> Unit) {
     var chooseInterval by rememberSaveable { mutableStateOf(false) }
     val enabled = !LocalBusy.current
+    val context = LocalContext.current
+    val modules = remember(context) { ModuleSchedule(context) }
+    val configured = remember(preferenceRevision(modules.preferences)) { CaptureKind.entries.filter { modules.interval(it) > 0 } }
     SettingsGroup("同步与会话") {
         SyncSettingSwitch("启动时自动静默同步", Icons.Rounded.Sync,
             "打开应用时检查并保存教务更新，在首页查看变化", preferences.autoOnLaunch, enabled) {
@@ -214,12 +218,15 @@ private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel) {
         SettingsRow("自动同步间隔", Icons.Rounded.Schedule, syncIntervalLabel(preferences.intervalHours),
             divider = true, enabled = preferences.autoOnLaunch && enabled,
             onClick = { chooseInterval = true }, trailing = { SettingsArrow() })
+        SettingsRow("按模块定时同步", Icons.Rounded.Schedule,
+            configured.joinToString("、") { it.label }.ifBlank { "关闭" },
+            divider = true, enabled = enabled, onClick = schedule, trailing = { SettingsArrow() })
         SyncSettingSwitch("启动时静默刷新登录态", Icons.Rounded.Key,
             "检查教务会话，过期时自动通过数字徐医重新连接教学管理平台。", preferences.keepSessionAlive, enabled, divider = true) {
             model.setting(keepSessionAliveFlag, it)
         }
         SyncSettingSwitch("仅在 Wi-Fi 下后台联网", Icons.Rounded.Wifi,
-            "适用于自动同步、刷新登录状态和下拉更新教务数据", preferences.wifiOnly, enabled, divider = true) {
+            "适用于启动同步、定时同步、刷新登录状态和下拉更新", preferences.wifiOnly, enabled, divider = true) {
             model.setting(backgroundSyncWifiOnlyFlag, it)
         }
     }

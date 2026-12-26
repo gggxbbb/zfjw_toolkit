@@ -73,6 +73,11 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     Settings("设置"),
     Exams("考表"),
     CourseProgress("课程进度"),
+    Visits("见习日程"),
+    CompareWeeks("两周课表对比"),
+    CreditAudit("毕业学分核对"),
+    AwaitedGrades("待出分列表"),
+    FinalScore("期末成绩反推"),
     ManageGrades("成绩管理"),
     ManagePlan("教学计划管理"),
     Backup("数据与备份"),
@@ -82,6 +87,7 @@ internal enum class Destination(val title: String, val icon: ImageVector? = null
     CaptureExams("同步考表"),
     Sync("同步教务数据"),
     SyncProgress("同步进度"),
+    ModuleSync("按模块定时同步"),
     SyncLogin("登录数字徐医"),
     DormElectricity("宿舍电量"),
 }
@@ -120,6 +126,21 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
         else nav.openToolkitDetail(model, destination)
     }
     val back: () -> Unit = { nav.popBackStack() }
+    LaunchedEffect(model.noticeAction, data != null) {
+        if (data == null) return@LaunchedEffect
+        when (model.noticeAction) {
+            NoticeAction.Course -> {
+                val today = LocalDate.now(campusZone)
+                val term = data.terms.homeTermAt(today)
+                model.selectTimetableWeek(term?.id, term?.weekAt(today))
+                open(Destination.Timetable)
+            }
+            NoticeAction.Updates -> open(Destination.Home)
+            NoticeAction.SignIn -> open(Destination.SyncLogin)
+            null -> return@LaunchedEffect
+        }
+        model.noticeAction = null
+    }
     val showHiddenGrades: () -> Unit = {
         nav.navigate("${Destination.ManageGrades.name}?hidden=true") { launchSingleTop = true }
     }
@@ -191,6 +212,9 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                             } else renderRoot { HomeScreen(data, model, showSync, open) }
                         }
                         composable(Destination.Grades.name) { data?.let { renderRoot { AcademicScreen(it, model, open, showHiddenGrades) } } }
+                        composable(Destination.CreditAudit.name) { data?.let { CreditAuditScreen(it, model, open, back) } }
+                        composable(Destination.AwaitedGrades.name) { data?.let { AwaitedGradesScreen(it, model, open, back) } }
+                        composable(Destination.FinalScore.name) { FinalScoreScreen(back) }
                         composable(Destination.Timetable.name) {
                             data?.let {
                                 renderRoot {
@@ -214,7 +238,9 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                                 back()
                             }
                         }
-                        composable(Destination.Exams.name) { data?.let { ExamsScreen(it, open, back) } }
+                        composable(Destination.Visits.name) { data?.let { ScheduleTool(it, model, true, back) } }
+                        composable(Destination.CompareWeeks.name) { data?.let { ScheduleTool(it, model, false, back) } }
+                        composable(Destination.Exams.name) { data?.let { ExamsScreen(it, model, open, back) } }
                         composable(Destination.Settings.name) { data?.let { SettingsScreen(it, model, open, back) } }
                         composable("${Destination.ManageGrades.name}?hidden={hidden}", arguments = listOf(navArgument("hidden") {
                             type = NavType.BoolType
@@ -230,6 +256,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                         composable(Destination.CaptureExams.name) { CaptureScreen(CaptureKind.Exams, model, back) }
                         composable(Destination.Sync.name) { CaptureScreen(null, model, back) }
                         composable(Destination.SyncProgress.name) { SyncStatusView(model, fullScreen = true, dismiss = back, open = open) }
+                        composable(Destination.ModuleSync.name) { data?.let { ModuleSyncScreen(it, model, open, back) } }
                         composable(Destination.SyncLogin.name) { CaptureScreen(null, model, back, startWithPortal = true) }
                         composable(Destination.DormElectricity.name) {
                             DormElectricitySettingsScreen(model.dormRefreshing, model::refreshDormElectricityNow, back)
