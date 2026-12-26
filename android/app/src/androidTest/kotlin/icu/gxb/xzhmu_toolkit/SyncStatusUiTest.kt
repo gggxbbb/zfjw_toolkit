@@ -110,6 +110,7 @@ class SyncStatusUiTest {
             captureReviewScreen("home-sync-failure")
             compose.onNodeWithText("查看").performClick()
             compose.onNodeWithText("重试同步").assertIsDisplayed()
+            compose.onNodeWithText("重新登录数字徐医").assertDoesNotExist()
             closeStatus()
             compose.onNodeWithContentDescription(dismiss).performClick()
             failExam()
@@ -123,6 +124,14 @@ class SyncStatusUiTest {
             compose.onNodeWithText(failure).assertIsDisplayed()
             compose.onNodeWithContentDescription(dismiss).performClick()
             pull()
+            compose.onNodeWithText("尚未登录数字徐医，可开始首次同步").assertIsDisplayed()
+            compose.onNodeWithText(expired).assertDoesNotExist()
+            closeStatus()
+            val access = CampusSession()
+            access.academicDenied()
+            access.loginFormRequired()
+            compose.runOnIdle { model.recordCaptureFailure(listOf("需要重新登录数字徐医"), access.sessions) }
+            compose.onNodeWithContentDescription("数字徐医登录已过期，点击处理").performClick()
             compose.onNodeWithText("去登录数字徐医").assertIsDisplayed()
             closeStatus()
             compose.onNodeWithText(expired).assertIsDisplayed()
@@ -277,13 +286,18 @@ class SyncStatusUiTest {
         val grade = CourseRecord(kch = "MED01", kcmc = "医学导论", xf = "3", cj = "85")
         val changed = timetable.copy(sessions = listOf(course.copy(location = "实验楼")))
         val batch = CaptureBatch(grades = listOf(grade), timetable = changed)
-        val issue = "考表：需要重新登录数字徐医"
+        val issue = "考表：教学管理平台暂时无法连接，请稍后重试"
+        val access = CampusSession()
+        access.academicVerified()
+        access.academicDenied()
+        access.portalVerified()
+        access.academicDenied()
         runBlocking(Dispatchers.Main) {
-            val backgroundSave = model.startOnlineSave(batch, listOf(issue))
+            val backgroundSave = model.startOnlineSave(batch, listOf(issue), sessions = access.sessions)
             model.enterForegroundCapture()
             try {
                 backgroundSave.await()
-                model.startOnlineSave(batch, listOf(issue)).await()
+                model.startOnlineSave(batch, listOf(issue), sessions = access.sessions).await()
             } finally {
                 model.leaveForegroundCapture()
             }
@@ -294,7 +308,11 @@ class SyncStatusUiTest {
         assertEquals(1, saved.unreadChanges.count { it.kind == CaptureKind.Timetable && it.term == timetable.term })
         runBlocking(Dispatchers.Main) { model.checkBackgroundOnForeground() }
         assertEquals(SyncIndicatorStatus.PartialOrFailed, compose.runOnIdle { model.backgroundSync.status })
+        assertEquals(CampusSessions(SessionHealth.Valid, SessionHealth.Expired), model.backgroundSync.sessions)
         compose.onNodeWithContentDescription("同步异常，查看同步详情").performClick()
+        compose.onNodeWithText("数字徐医已登录，教务连接失败").assertIsDisplayed()
+        compose.onNodeWithText("去登录数字徐医").assertDoesNotExist()
+        captureReviewScreen("session-academic-unavailable")
         compose.onNodeWithText("重试同步").assertIsDisplayed()
         compose.onNodeWithText(issue).performScrollTo().assertIsDisplayed()
     }

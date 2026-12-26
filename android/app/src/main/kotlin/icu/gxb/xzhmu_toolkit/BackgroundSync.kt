@@ -30,7 +30,7 @@ internal data class ModuleSyncState(
 
 internal data class BackgroundSyncState(
     val status: SyncIndicatorStatus = SyncIndicatorStatus.Idle,
-    val session: SessionHealth = SessionHealth.Unknown,
+    val sessions: CampusSessions = CampusSessions(),
     val modules: List<ModuleSyncState> = CaptureKind.entries.map { ModuleSyncState(it) },
     val lastSuccessAt: Long? = null,
     val sessionCheckedAt: Long? = null,
@@ -40,16 +40,21 @@ internal data class BackgroundSyncState(
 
 internal enum class StartupSyncDecision { NoCookie, Offline, NothingDue, DataSync, SessionKeepAlive }
 
-internal data class SyncEnvironment(val hasCookie: Boolean, val connected: Boolean, val wifi: Boolean) {
+internal data class SyncEnvironment(
+    val hasPortalCookie: Boolean, val hasAcademicCookie: Boolean, val connected: Boolean, val wifi: Boolean,
+) {
+    val hasCookie get() = hasPortalCookie || hasAcademicCookie
+
     companion object {
         fun read(context: Context): SyncEnvironment {
             val cookies = CookieManager.getInstance()
-            val hasCookie = listOf(portalUrl, "https://$academicHost/", "https://$authHost/authserver/", "https://xzhmu.edu.cn/")
+            val hasPortalCookie = listOf(portalUrl, "https://$authHost/authserver/", "https://xzhmu.edu.cn/")
                 .any { !cookies.getCookie(it).isNullOrBlank() }
             val network = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
             val capabilities = network.activeNetwork?.let(network::getNetworkCapabilities)
             return SyncEnvironment(
-                hasCookie = hasCookie,
+                hasPortalCookie = hasPortalCookie,
+                hasAcademicCookie = !cookies.getCookie("https://$academicHost/").isNullOrBlank(),
                 connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
                 wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
             )
@@ -60,11 +65,11 @@ internal data class SyncEnvironment(val hasCookie: Boolean, val connected: Boole
 internal enum class ManualSyncDecision { Start, Busy, SignIn, Offline, WifiRequired, CheckFailed }
 
 internal fun manualSyncDecision(
-    preferences: SyncPreferences, environment: SyncEnvironment, session: SessionHealth,
+    preferences: SyncPreferences, environment: SyncEnvironment,
     foregroundCaptures: Int, backgroundRunning: Boolean,
 ): ManualSyncDecision = when {
     foregroundCaptures > 0 || backgroundRunning -> ManualSyncDecision.Busy
-    !environment.hasCookie || session == SessionHealth.Expired -> ManualSyncDecision.SignIn
+    !environment.hasCookie -> ManualSyncDecision.SignIn
     !environment.connected -> ManualSyncDecision.Offline
     preferences.wifiOnly && !environment.wifi -> ManualSyncDecision.WifiRequired
     else -> ManualSyncDecision.Start

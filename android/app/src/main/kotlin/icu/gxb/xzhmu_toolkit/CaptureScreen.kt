@@ -76,13 +76,15 @@ internal class CampusCapture(
     private val requestedTimetable: String?,
     private val purpose: CapturePurpose = CapturePurpose.Foreground,
     private val requestedPlanId: String? = null,
-    private val onOnlineResult: ((CaptureBatch, List<String>) -> Unit)? = null,
-    private val onFailure: ((List<String>) -> Unit)? = null,
+    private val onOnlineResult: ((CaptureBatch, List<String>, CampusSessions) -> Unit)? = null,
+    private val onFailure: ((List<String>, CampusSessions) -> Unit)? = null,
+    private val onProgress: (() -> Unit)? = null,
 ) {
     private val headless get() = purpose != CapturePurpose.Foreground
     val modules = CaptureQueue(queue, purpose)
     private var stage by modules::stage
-    private var portalOpened = false
+    private var access = CampusSession()
+    val sessions get() = access.sessions
     private var desktopPortal = false
     private var manualPortal = false
     private var injected = false
@@ -104,12 +106,6 @@ internal class CampusCapture(
     var result by mutableStateOf<CaptureBatch?>(null)
         private set
     var failure by mutableStateOf<String?>(null)
-        private set
-    var needsAuth by mutableStateOf(false)
-        private set
-    var sessionVerified by mutableStateOf(false)
-        private set
-    var sessionCheckFinished by mutableStateOf(false)
         private set
 
     private val current get() = modules.current
@@ -157,32 +153,25 @@ internal class CampusCapture(
             fail("请更新 Android System WebView 后重新同步")
         } else {
             install(createWebView())
-            if (startWithPortal) signIn() else start()
+            begin(startWithPortal)
         }
     }
 
-    fun start() {
+    fun start() = begin(startWithPortal = false)
+
+    fun signIn() = begin(startWithPortal = true)
+
+    private fun begin(startWithPortal: Boolean) {
         if (active == null) return
         modules.reset()
         batch = CaptureBatch()
         issues.clear()
-        portalOpened = false
+        access = CampusSession()
         result = null
         failure = null
-        needsAuth = false
-        sessionVerified = false
-        sessionCheckFinished = false
-        if (CookieManager.getInstance().getCookie("https://$academicHost/").isNullOrBlank()) openPortal()
+        if (startWithPortal || CookieManager.getInstance().getCookie("https://$academicHost/").isNullOrBlank()) route(access.enterPortal())
         else if (purpose == CapturePurpose.SessionKeepAlive) probeSession()
         else fetch()
-    }
-
-    fun signIn() {
-        if (active == null) return
-        if (current == null) modules.reset()
-        failure = null
-        result = null
-        openPortal()
     }
 
     fun importGrades(records: List<CourseRecord>) {
@@ -198,7 +187,9 @@ internal class CampusCapture(
             BrowserStage.Fetching -> skip("等待学校返回${current?.label.orEmpty()}超时")
             BrowserStage.Probing -> fail("教务系统会话检查超时")
             BrowserStage.Portal -> {
-                if (desktopPortal && active?.url.orEmpty().toUri().host == portalHost) {
+                if (sessions.portal == SessionHealth.Valid) {
+                    fail("连接教学管理平台超时，请稍后重试")
+                } else if (desktopPortal && active?.url.orEmpty().toUri().host == portalHost) {
                     offerPortal()
                 } else {
                     fail("学校登录页面响应超时")
@@ -210,7 +201,7 @@ internal class CampusCapture(
 
     fun close() {
         if (stage != BrowserStage.Idle && result == null && batch.gradeSource != "file" && !batch.isEmpty) {
-            onOnlineResult?.invoke(batch, issues.toList())
+            onOnlineResult?.invoke(batch, issues.toList(), sessions)
         }
         stage = BrowserStage.Idle
         inProgress = false
@@ -241,7 +232,7 @@ internal class CampusCapture(
     @SuppressLint("SetJavaScriptEnabled")
     private fun probeSession() {
         stage = BrowserStage.Probing
-        busy("正在检查数字徐医会话…")
+        busy("正在检查教学管理平台会话…")
         active?.let { web ->
             web.settings.javaScriptEnabled = false
             web.loadUrl(CaptureKind.Grades.url)
@@ -250,7 +241,13 @@ internal class CampusCapture(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun openPortal() {
-        portalOpened = true
+        // 教务页面可能继续上报重定向或网络错误，恢复时只接收新页面的回调。
+        if (stage == BrowserStage.Fetching || stage == BrowserStage.Probing) {
+            val previous = active
+            install(createWebView())
+            previous?.stopLoading()
+        }
+        injected = false
         desktopPortal = false
         manualPortal = false
         stage = BrowserStage.Portal
@@ -264,7 +261,7 @@ internal class CampusCapture(
 
     private fun offerPortal() {
         if (headless) {
-            fail("请在数字徐医手动打开教学管理平台")
+            fail("未找到教学管理平台入口，请在前台重试同步")
             return
         }
         manualPortal = true
@@ -278,6 +275,7 @@ internal class CampusCapture(
         interactive = false
         inProgress = true
         progressId++
+        onProgress?.invoke()
     }
 
     private fun skip(reason: String) {
@@ -289,8 +287,10 @@ internal class CampusCapture(
 
     private fun fail(reason: String) {
         modules.skipRemaining()
-        queue.drop(modules.position).forEach {
-            issues.add("${it.label}：$reason")
+        if (sessions.portal == SessionHealth.Expired) {
+            issues.add(reason)
+        } else {
+            queue.drop(modules.position).forEach { issues.add("${it.label}：$reason") }
         }
         if (!batch.isEmpty) {
             finish()
@@ -300,28 +300,37 @@ internal class CampusCapture(
         inProgress = false
         interactive = false
         failure = reason
-        onFailure?.invoke(issues.toList().ifEmpty { listOf(reason) })
+        onFailure?.invoke(issues.toList().ifEmpty { listOf(reason) }, sessions)
+        onProgress?.invoke()
     }
 
-    private fun stopAtAuthentication(uri: Uri): Boolean {
-        val loginPage = uri.path.orEmpty().contains("login_slogin", ignoreCase = true)
-        if (!headless || uri.host != authHost && !(uri.host == academicHost && loginPage)) return false
-        stopForAuthentication()
+    private fun route(next: SessionRoute): Boolean {
+        when (next) {
+            SessionRoute.Continue -> return false
+            SessionRoute.OpenPortal -> openPortal()
+            SessionRoute.AwaitAcademic -> return true
+            SessionRoute.Resume -> {
+                if (!headless) CookieManager.getInstance().flush()
+                if (purpose == CapturePurpose.SessionKeepAlive) probeSession() else fetch()
+            }
+            SessionRoute.AcademicUnavailable -> fail("教学管理平台暂时无法连接，请稍后重试")
+            SessionRoute.NeedsAuth -> fail("需要重新登录数字徐医")
+        }
         return true
     }
 
-    private fun stopForAuthentication() {
-        if (stage == BrowserStage.Idle || stage == BrowserStage.Failed) return
-        stage = BrowserStage.Failed
-        modules.skipRemaining()
-        inProgress = false
-        needsAuth = true
-        if (!batch.isEmpty) {
-            queue.drop(modules.position).forEach { issues.add("${it.label}：需要重新登录数字徐医") }
-            publishResult()
+    private fun redirect(uri: Uri) = route(access.redirect(stage, uri.host, uri.path.orEmpty()))
+
+    private fun checkPortalLogin(view: WebView, uri: Uri) {
+        // CAS 中转也会经过认证域。只检查学校登录表单是否存在。
+        val request = progressId
+        val script = """Boolean(document.querySelector('form[action*="/authserver/login"] input[type="password"], form#qrLoginForm'))"""
+        view.evaluateJavascript(script) { required ->
+            if (view == active && stage == BrowserStage.Portal && progressId == request &&
+                view.url == uri.toString() && required == "true") {
+                route(access.loginFormRequired())
+            }
         }
-        sessionVerified = false
-        active?.stopLoading()
     }
 
     private fun finish() {
@@ -337,7 +346,8 @@ internal class CampusCapture(
 
     private fun publishResult() {
         result = batch
-        if (batch.gradeSource != "file") onOnlineResult?.invoke(batch, issues.toList())
+        if (batch.gradeSource != "file") onOnlineResult?.invoke(batch, issues.toList(), sessions)
+        onProgress?.invoke()
     }
 
     private fun install(web: WebView) {
@@ -374,16 +384,12 @@ internal class CampusCapture(
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
-                if (view != active || stage == BrowserStage.Failed || stopAtAuthentication(request.url)) return true
+                if (view != active || stage == BrowserStage.Failed || redirect(request.url)) return true
                 if (stage == BrowserStage.Portal && request.url.toString() == "about:blank") return false
                 val host = request.url.host.orEmpty()
                 val allowedHost = host == academicHost || host.endsWith(".xzhmu.edu.cn")
                 if (view == active && request.url.scheme == "http" && host == academicHost) {
-                    if (stage == BrowserStage.Fetching && request.url.path.orEmpty().contains("login_slogin")) {
-                        if (!portalOpened) openPortal() else fail("登录已过期，请重新登录")
-                    } else {
-                        view.loadUrl(request.url.buildUpon().scheme("https").build().toString())
-                    }
+                    view.loadUrl(request.url.buildUpon().scheme("https").build().toString())
                     return true
                 }
                 return request.url.scheme != "https" || !allowedHost
@@ -391,9 +397,9 @@ internal class CampusCapture(
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 val uri = url.toUri()
-                if (view != active || stopAtAuthentication(uri)) return
+                if (view != active || redirect(uri)) return
                 canGoBack = view.canGoBack()
-                if (stage == BrowserStage.Portal && uri.host == authHost) {
+                if (!headless && stage == BrowserStage.Portal && uri.host == authHost) {
                     interactive = true
                     inProgress = false
                     status = "登录数字徐医"
@@ -430,27 +436,29 @@ internal class CampusCapture(
                 if (!acceptsError(view, request)) return
                 if (error.statusCode == 408 || error.statusCode == 504) {
                     timedOut()
+                } else if (request.url.host == academicHost && error.statusCode in listOf(401, 403) &&
+                    (stage == BrowserStage.Fetching || stage == BrowserStage.Probing)) {
+                    route(access.academicDenied())
                 } else if (stage == BrowserStage.Fetching) {
-                    if (!portalOpened && error.statusCode in listOf(401, 403)) openPortal()
-                    else skip("学校暂时无法提供${current?.label.orEmpty()}")
+                    skip("学校暂时无法提供${current?.label.orEmpty()}")
                 } else if (stage == BrowserStage.Portal) {
                     fail("学校登录服务暂时不可用")
                 } else if (stage == BrowserStage.Probing) {
-                    if (!portalOpened && error.statusCode in listOf(401, 403)) openPortal()
-                    else if (error.statusCode == 401) stopForAuthentication()
-                    else fail("教务系统暂时无法检查会话")
+                    fail("教务系统暂时无法检查会话")
                 }
             }
         }
     }
 
     private fun pageFinished(view: WebView, uri: Uri) {
-        if (stopAtAuthentication(uri)) return
+        if (redirect(uri)) return
         val host = uri.host
         val path = uri.path.orEmpty()
         val target = current
         if (stage == BrowserStage.Portal) {
+            if (route(access.portalDestination(host, path))) return
             when {
+                host == authHost && headless -> checkPortalLogin(view, uri)
                 host == authHost -> {
                     interactive = true
                     status = "登录数字徐医"
@@ -466,28 +474,20 @@ internal class CampusCapture(
                         view.settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) $browser"
                         view.loadUrl(portalUrl)
                     } else if (!manualPortal) {
-                        busy("正在连接教学管理平台…")
+                        if (!headless) busy("正在连接教学管理平台…")
                         inject(view, "portal.js")
                     }
-                }
-                host == academicHost && (path.contains("login_slogin") || path == "/") -> {
-                    if (headless) stopForAuthentication() else fail("教学管理平台需要重新登录")
-                }
-                host == academicHost -> {
-                    if (!headless) CookieManager.getInstance().flush()
-                    if (purpose == CapturePurpose.SessionKeepAlive) probeSession() else fetch()
                 }
             }
             return
         }
         if (stage == BrowserStage.Probing) {
             when {
-                host == portalHost && !portalOpened -> openPortal()
                 host == academicHost && path == CaptureKind.Grades.path -> {
-                    sessionVerified = true
+                    access.academicVerified()
                     inProgress = false
                     stage = BrowserStage.Review
-                    sessionCheckFinished = true
+                    onProgress?.invoke()
                 }
                 else -> fail("教务系统暂时无法检查会话")
             }
@@ -495,9 +495,6 @@ internal class CampusCapture(
         }
         if (stage != BrowserStage.Fetching || target == null) return
         when {
-            host == authHost || host == portalHost || (host == academicHost && path.contains("login_slogin")) -> {
-                if (!portalOpened) openPortal() else fail("登录已过期，请重新登录")
-            }
             host == academicHost && path == target.path && !injected -> {
                 injected = true
                 val selection = when {
@@ -521,8 +518,9 @@ internal class CampusCapture(
         if (message == null) return
         if (stage == BrowserStage.Portal && origin.host == portalHost) {
             val reply = JSONObject(message)
-            if (reply.text("status") == "portal") {
-                offerPortal()
+            when (reply.text("status")) {
+                "portalReady" -> access.portalVerified()
+                "portal" -> offerPortal()
             }
             return
         }
@@ -598,11 +596,9 @@ internal class CampusCapture(
     }
 
     private fun complete(kind: CaptureKind) {
-        if (!sessionVerified) {
-            if (!headless) CookieManager.getInstance().flush()
-            sessionVerified = true
-        }
         check(kind == current)
+        if (!headless && sessions.academic != SessionHealth.Valid) CookieManager.getInstance().flush()
+        access.academicVerified()
         modules.advance(SyncStep.Complete)
         fetch()
     }
@@ -616,8 +612,8 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
     val controller = remember(kind) {
         val queue = kind?.let(::listOf) ?: CaptureKind.entries
         val selected = if (kind == CaptureKind.Timetable) model.selectedTerm else null
-        CampusCapture(context, queue, selected, onOnlineResult = { batch, issues ->
-            saving = model.startOnlineSave(batch, issues)
+        CampusCapture(context, queue, selected, onOnlineResult = { batch, issues, sessions ->
+            saving = model.startOnlineSave(batch, issues, sessions = sessions)
         }, onFailure = model::recordCaptureFailure)
     }
     var ready by remember { mutableStateOf(false) }
@@ -714,7 +710,7 @@ internal fun CaptureScreen(kind: CaptureKind?, model: ToolkitModel, back: () -> 
                             saveError != null && result != null -> Content(PaddingValues()) {
                                 item { ToolkitCard {
                                     Text(checkNotNull(saveError))
-                                    Button(onClick = { saving = model.startOnlineSave(result, controller.issues.toList()) }) {
+                                    Button(onClick = { saving = model.startOnlineSave(result, controller.issues.toList(), sessions = controller.sessions) }) {
                                         Text("重试保存")
                                     }
                                 } }
@@ -753,7 +749,7 @@ private fun CaptureRecoveryActions(retry: () -> Unit, signIn: () -> Unit, import
     val enabled = !LocalBusy.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = retry, enabled = enabled) { Text("重试") }
-        FilledTonalButton(onClick = signIn, enabled = enabled) { Text("重新登录数字徐医") }
+        FilledTonalButton(onClick = signIn, enabled = enabled) { Text("打开数字徐医") }
         if (importGrades != null) TextButton(onClick = importGrades, enabled = enabled) { Text("从 HTML 文件导入成绩") }
     }
 }

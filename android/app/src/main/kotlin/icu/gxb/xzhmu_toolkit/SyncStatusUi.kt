@@ -73,7 +73,7 @@ internal fun SyncStatusButton(model: ToolkitModel, show: () -> Unit) {
     val description = when (status) {
         SyncIndicatorStatus.Idle -> "查看教务数据同步"
         SyncIndicatorStatus.Offline -> "后台联网已跳过，查看同步详情"
-        SyncIndicatorStatus.RefreshingSession -> "正在检查数字徐医会话，查看同步详情"
+        SyncIndicatorStatus.RefreshingSession -> "正在检查教务会话，查看同步详情"
         SyncIndicatorStatus.SyncingData -> "正在后台同步，已检查 $finished 项，共 $count 项，查看同步详情"
         SyncIndicatorStatus.NeedsAuth -> "数字徐医登录已过期，点击处理"
         else -> "${status.label}，查看同步详情"
@@ -139,7 +139,6 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
                     Button(onClick = { open(Destination.SyncLogin) }, enabled = !busy) { Text("去登录数字徐医") }
                 }
                 SyncIndicatorStatus.PartialOrFailed -> {
-                    TextButton(onClick = { open(Destination.SyncLogin) }, enabled = !busy) { Text("重新登录数字徐医") }
                     Button(onClick = { open(Destination.Sync) }, enabled = !busy) { Text("重试同步") }
                 }
                 SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession -> {
@@ -176,6 +175,7 @@ internal fun SyncStatusView(model: ToolkitModel, fullScreen: Boolean, dismiss: (
                 val hasHistory = historical != null || (module.kind == CaptureKind.Plan && data?.rawPlan != null)
                 val restored = state.status != SyncIndicatorStatus.SyncingData && module.status == SyncStep.Pending && hasHistory
                 val summary = when {
+                    module.status == SyncStep.Skipped -> module.status.text
                     idle && saved != null && module.status == SyncStep.Complete && saved.checkedAt == module.checkedAt -> saved.summary
                     module.summary.isNotBlank() -> module.summary
                     idle && saved != null -> saved.summary
@@ -265,13 +265,16 @@ private val CaptureKind.destination get() = when (this) {
 
 @Composable
 private fun SessionSummary(state: BackgroundSyncState, now: Instant) {
-    val (text, meaning) = when (state.session) {
-        SessionHealth.Unknown -> "尚未检查数字徐医会话" to Meaning.Neutral
-        SessionHealth.NotSignedIn -> "尚未登录数字徐医，可开始首次同步" to Meaning.Neutral
-        SessionHealth.Expired -> "数字徐医登录已过期，离线数据仍可查看" to Meaning.Warning
-        SessionHealth.Valid -> "数字徐医会话有效" to Meaning.Success
+    val (portal, academic) = state.sessions
+    val (text, meaning) = when {
+        portal == SessionHealth.Expired -> "数字徐医登录已过期，离线数据仍可查看" to Meaning.Warning
+        portal == SessionHealth.NotSignedIn -> "尚未登录数字徐医，可开始首次同步" to Meaning.Neutral
+        academic == SessionHealth.Valid -> "教学管理平台会话有效" to Meaning.Success
+        portal == SessionHealth.Valid -> "数字徐医已登录，教务连接失败" to Meaning.Warning
+        academic == SessionHealth.Expired -> "教学管理平台会话已失效" to Meaning.Warning
+        else -> "尚未确认教务会话状态" to Meaning.Neutral
     }
-    val checked = state.sessionCheckedAt?.takeIf { state.session == SessionHealth.Valid }
+    val checked = state.sessionCheckedAt?.takeIf { academic == SessionHealth.Valid }
     val colors = meaning.colors()
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = colors.container, contentColor = colors.onContainer) {
         Row(

@@ -2,12 +2,12 @@
 
 ## 1. 背景与核心目标
 
-当前徐医工具箱的教务数据采集（[CaptureScreen.kt](../../android/app/src/main/kotlin/icu/gxb/xzhmu_toolkit/CaptureScreen.kt)）全部依赖用户手动点进同步页在前台触发 WebView；同时徐州医科大学教务链路采用 `authserver.xzhmu.edu.cn`（CAS）→ `ehall.xzhmu.edu.cn`（办事大厅）→ `jwpt.xzhmu.edu.cn`（正方教务）三段认证，其中 `jwpt` 会话空闲时极易超时失效。
+[教务采集流程](../../android/app/src/main/kotlin/icu/gxb/xzhmu_toolkit/CaptureScreen.kt)通过 WebView 访问数字徐医办事大厅（`ehall.xzhmu.edu.cn`）、统一身份认证服务（`authserver.xzhmu.edu.cn`，CAS）和正方教务系统（`jwpt.xzhmu.edu.cn`）。应用分别判断门户登录状态和教务查询权限。教务会话超时后，门户会话仍可能有效。
 
 本规范旨在不影响日常查课体验的前提下，引入两项可独立控制的后台能力及三层配套 UI：
 
 1. **启动时后台静默同步（方案 A：静默拉取 + 暂存待核对）**：在应用启动（或距上次成功同步超过设定间隔）时于后台静默检查教务更新；无变化时不打扰用户，发现成绩/教学计划/考表/课表变化时暂存待核对结果并在首页与顶栏温和提示，严格遵守 [0001-campus-sync.md](../../docs/adr/0001-campus-sync.md)“用户确认后在 Room 中保存”的原则。
-2. **启动时静默检测并刷新登录态（会话保活）**：在启动时以最小代价探测 `jwpt.xzhmu.edu.cn` 会话活性；若 `jwpt` 超时但 CAS 仍有效，则通过隐藏 `ehall` + `portal.js` 握手无感重签 Cookie 并 `CookieManager.flush()`；若 CAS 也已过期，仅在顶栏温和提醒。
+2. **保持登录** 应用进入前台时，按设置在后台检查教务查询权限。教务会话失效时，尝试通过办事大厅重新进入「教学管理平台」，验证查询权限后由 WebView 保存 Cookie。
 
 ---
 
@@ -16,17 +16,17 @@
 1. **绝不复用全局 `LocalBusy`**：
    - `MainActivity.kt` 中的 `LocalBusy` 会禁用顶部返回、底栏切换与设备物理返回键。
    - 后台静默同步与登录态刷新必须由独立的 `BackgroundSyncState` 驱动（托管于 `ToolkitModel`），同步期间用户可正常浏览课表、考表、成绩和设置，完全零阻塞。
-2. **登录过期绝不自动弹窗打断**：
-   - 后台探测或静默同步若被重定向到 `authserver.xzhmu.edu.cn` 或 `login_slogin`，立即安静中止后台任务，将状态置为 `NeedsAuth`，**禁止**自动拉起全屏登录页或中断用户当前阅读。
+2. **由用户主动打开登录页**
+   - 静默同步、首页下拉刷新和保持登录都允许 CAS 自动跳转。只有确认数字徐医登录页要求用户操作时，后台任务才结束并将状态置为 `NeedsAuth`，由用户主动进入登录页。
 3. **无网/弱网静默降级**：
    - 启动时若无网络连接（或未满足“仅 Wi-Fi 联网”条件），静默跳过并记录 `Offline` / 未触发原因，不在首页弹出错误弹窗或红色警告条。
 4. **合并去重与防抖冷却**：
    - 若本次启动已满足自动数据同步条件并触发 `DataSync`，本身就会经过认证与 Cookie 刷新流程，**不重复**触发独立的 `SessionKeepAlive`；
    - 单独的 `SessionKeepAlive` 内置短冷却（默认 **45 分钟**），避免短时间反复切回应用造成高频请求或耗电；
-   - 若本机从未登录过（`CookieManager` 在 `xzhmu.edu.cn` 域名下无任何有效 Cookie），直接跳过探测与静默同步，标记会话状态为 `NotSignedIn`。
-   - 明确告知用户边界：学校 CAS 存在服务端最大有效期上限，应用文案须表述为“保持登录态 / 刷新会话”，而非“永久免登录”。
+   - 本机缺少全部学校 Cookie 时，跳过后台检查与同步。首次使用时标记为 `NotSignedIn`，用户从「同步教务数据」进入数字徐医登录。
+   - 学校统一身份认证服务决定登录有效期。保持登录期间仍可能需要用户重新验证身份。
 5. **前台与后台互斥**：
-   - 一旦用户主动进入 `CaptureScreen` 或点击重试/登录，立即取消正在运行的后台静默任务并接管 Cookie 与后续状态；前台手动同步完成后，同步刷新 `BackgroundSyncState` 中的各模块时间戳与 `SessionStatus.Valid`。
+   - 用户进入 `CaptureScreen` 或点击重试、登录时，取消当前后台任务，由前台接管会话。保留已经成功读取的数据，按各模块的同步结果更新时间戳和会话状态。
 6. **零 Room Schema 破坏**：
    - `ToolkitDatabase` 版本与实体表定义保持原样。新增设置项与持久化时间戳复用 `settings` 表，注册进 `ToolkitStore.kt` 的 `preferenceLabels`，完整备份按当前格式校验。
 
@@ -42,7 +42,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `autoSyncOnLaunchFlag` | `"sync.auto_on_launch"` | `Boolean` | `false` | 启动时自动静默同步开关（首次手动同步成功后可引导开启） |
 | `autoSyncIntervalHoursKey` | `"sync.auto_interval_hours"` | `Int` | `12` | 静默同步冷却间隔（支持 `0`=每次启动、`6`、`12`、`24`） |
-| `keepSessionAliveFlag` | `"sync.keep_session_alive"` | `Boolean` | `false` | 启动时静默检测并刷新数字徐医 Cookie |
+| `keepSessionAliveFlag` | `"sync.keep_session_alive"` | `Boolean` | `false` | 进入前台时在后台检查并尝试恢复教务会话 |
 | `backgroundSyncWifiOnlyFlag` | `"sync.wifi_only"` | `Boolean` | `false` | 限制静默同步与登录态刷新仅在 Wi-Fi 下执行 |
 | `lastSilentSyncAtKey` | `"sync.last_silent_at"` | `Long` | `0L` | 上次成功静默检查教务数据的时间戳（epoch 秒） |
 
@@ -90,16 +90,18 @@ internal data class PendingSyncReview(
 ### 3.3 启动调度与差异判定规则
 
 1. **启动触发时机**：在 `MainActivity` 首次加载 `ToolkitData` 完成（`data != null`）且应用进入前台后，由 `ToolkitModel` 调度一次启动检查（内部维护内存级 `lastKeepAliveAttemptElapsedMs` 防抖）：
-   - 检查是否有 `xzhmu.edu.cn` Cookie；若无，置 `sessionHealth = NotSignedIn`，直接结束。
+   - 检查本机的学校 Cookie。全部缺失时结束本次后台任务，保留首次登录入口。
    - 检查网络与 `wifi_only` 约束；若不满足，置 `Offline` 并结束。
    - 判断 `autoSyncOnLaunchFlag` 且 `(now - lastSilentSyncAt) >= intervalHours * 3600`：
      - 满足 → 启动 `DataSync` 后台隐藏 WebView 队列（抓取 `Grades` / `Plan` / `Exams` / `Timetable`）；
-     - 不满足但 `keepSessionAliveFlag` 开启且距上次探活 ≥ 45 分钟 → 启动 `SessionKeepAlive`（访问轻量 `jwpt` 检查页，若被送回 `ehall` 则注入 `portal.js` 握手并在进入 `jwpt` 后 `CookieManager.flush()`，不拉取业务列表）。
-2. **后台隐藏 WebView 生命周期**：
-   - 使用 Application Context 创建无窗口依赖的轻量调度器（或托管在 Activity 可感知但脱离路由栈的独立视图容器中，销毁时确保 `stopLoading()` + `destroy()`），并复用现有 `assets/capture/*.js` 脚本与解析逻辑，保证解析口径 100% 一致。
-   - **重要**：任何脚本抛出 `action`（例如需要用户点击选择教学计划、需要输入验证码或登录）或跳转 `authHost` 时，后台任务**不展示页面**，而是：
-     - 若为登录验证（`authHost` / `login_slogin`）→ 标记 `NeedsAuth` + `SessionHealth.Expired`；
-     - 后台教学计划采集优先按已确认保存的培养方案标识精确匹配当前选项。已保存的方案无法匹配，或从未保存标识且存在多个可选方案时，`plan.js` 发出 `action`，后台跳过教学计划并提示在前台选择。
+     - 本次无需同步数据，且已开启 `keepSessionAliveFlag` 时，首次检查或距上次检查至少 45 分钟后启动 `SessionKeepAlive`。关闭成绩查询页的脚本，仅验证页面访问权限。
+2. **后台 WebView 与会话恢复**
+   - 静默同步、首页下拉刷新和保持登录共用后台 WebView 流程。前后台复用 `assets/capture/*.js` 和解析逻辑。任务结束时调用 `stopLoading()` 和 `destroy()`。
+   - 首页下拉刷新时，若本机仍有学校 Cookie、网络符合设置且没有其他同步任务，即使上次检查显示登录已过期，也会重新检查会话。
+   - 本机有门户 Cookie、缺少教务 Cookie 时，先打开数字徐医办事大厅。教务查询跳转到 `login_slogin`、门户或登录服务，或教务主页面返回 HTTP 401、403 时，也尝试通过办事大厅恢复教务会话。
+   - 在办事大厅首页通过 `portal.js` 打开「教学管理平台」。允许 CAS 自动跳转，返回教务系统后重试当前模块或会话检查，保留已经成功读取的数据。限制门户重试次数和等待时间，避免循环跳转。
+   - 只有确认数字徐医登录页需要用户操作时，才将状态置为 `NeedsAuth` 和 `SessionHealth.Expired`。办事大厅入口缺失、教务查询重试后仍不可用、请求超时或网络错误均归为 `PartialOrFailed`。
+   - 后台教学计划采集优先按已确认保存的培养方案标识精确匹配当前选项。已保存的方案无法匹配，或从未保存标识且存在多个可选方案时，`plan.js` 发出 `action`，后台跳过教学计划并提示在前台选择。
 3. **方案 A 差异比对与静默更新**：
    - 拉取完成拿到 `CaptureBatch` 后，在 `Dispatchers.IO` 与当前 `ToolkitStore` 数据逐项比对：
      - **成绩**：`batch.grades` 与最新一次 `GradeSnapshot` 对比（课程 key、分数、学分、修读条目集合是否有差异）；
@@ -137,10 +139,10 @@ internal data class PendingSyncReview(
 基于 `ToolkitBottomSheet("教务数据同步", ...)` 实现：
 
 1. **顶部总览**：左侧显示上次成功同步相对时间（如 `今天 14:58 · 3 分钟前` 或 `尚未同步`），右侧用 `StatusPill` 展示当前总状态。
-2. **数字徐医会话状态条**：
-   - `Valid`：Success 柔和容器条，`数字徐医会话有效 · 刚刚已刷新`（或 `X 分钟前检查`）；
-   - `Expired`：Warning 柔和容器条，`数字徐医登录已过期，离线数据仍可正常查看`；
-   - `NotSignedIn`：Neutral 容器条，`尚未登录数字徐医，点击下方开始首次同步`。
+2. **会话状态条**
+   - 完成教务查询或访问权限检查后，显示教务会话有效及最近检查时间。
+   - 数字徐医登录页要求用户重新验证身份时，提示登录已过期，离线数据仍可查看。
+   - 首次使用且本机没有学校 Cookie 时，提供登录数字徐医的入口。
 3. **4 模块状态清单**：依次列出 `成绩` / `教学计划` / `考表` / `课表` 四张紧凑行卡片，显示各自图标、状态 `StatusPill`（无变化 / 新增 X 条 / 调整 X 次 / 进行中 / 失败跳过）。
 4. **上下文操作区（底部固定 Footer）**：
    - `PendingReview`：主按钮 `核对并保存更新`（直接进入带预填 `PendingSyncReview` 的核对视图，复用 `CaptureReviewContent` 展示独立的新增/取消/调整标签与开学周一设置），次按钮 `重新同步全部`；
@@ -170,7 +172,7 @@ internal data class PendingSyncReview(
 2. **`自动同步间隔`**（`SettingsRow` 点击弹出 `ToolkitPickerSheet`，图标 `Icons.Rounded.Schedule`）：
    - 仅当开启 `启动时自动静默同步` 时可交互，选项：`每次启动` / `每 6 小时` / `每 12 小时（推荐）` / `每 24 小时`
 3. **`启动时静默刷新登录态`**（`SettingsRow` + `Switch`，图标 `Icons.Rounded.Key` 或 `VerifiedUser`）：
-   - 副标题：`后台轻量化检测并续期数字徐医 Cookie，减少手动重登；过期时仅温和提醒`
+   - 副标题说明应用会在后台检查教务会话，并尝试通过数字徐医重新进入教学管理平台。
 4. **`仅在 Wi-Fi 下后台联网`**（`SettingsRow` + `Switch`，图标 `Icons.Rounded.Wifi`）：
    - 副标题：`限制上述静默同步与登录态刷新仅在连接 Wi-Fi 时执行`
 

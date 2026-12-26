@@ -87,14 +87,18 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
     }
 
     private fun requireSignIn() {
-        val expired = backgroundSync.session == SessionHealth.Expired || backgroundSync.session == SessionHealth.Valid
+        val expired = backgroundSync.sessions.portal == SessionHealth.Expired
         backgroundSync = backgroundSync.copy(
             status = when {
                 expired -> SyncIndicatorStatus.NeedsAuth
                 backgroundSync.status.hasNotice -> backgroundSync.status
                 else -> SyncIndicatorStatus.Idle
             },
-            session = if (expired) SessionHealth.Expired else SessionHealth.NotSignedIn,
+            sessions = CampusSessions(
+                portal = if (expired) SessionHealth.Expired else SessionHealth.NotSignedIn,
+                academic = SessionHealth.NotSignedIn,
+            ),
+            sessionCheckedAt = null,
             networkHint = null,
         )
     }
@@ -127,7 +131,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
         val stateBeforeCheck = backgroundSync
         val environment = readSyncEnvironment(settings) ?: return ManualSyncDecision.CheckFailed
         if (backgroundSync !== stateBeforeCheck || data?.syncPreferences != settings) return ManualSyncDecision.Busy
-        val decision = manualSyncDecision(settings, environment, backgroundSync.session, foregroundCaptures, backgroundJob?.isActive == true)
+        val decision = manualSyncDecision(settings, environment, foregroundCaptures, backgroundJob?.isActive == true)
         when (decision) {
             ManualSyncDecision.Start -> startBackgroundSync(CapturePurpose.DataSync)
             ManualSyncDecision.SignIn -> requireSignIn()
@@ -155,12 +159,14 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
     private fun startBackgroundSync(purpose: CapturePurpose) {
         val capturing = purpose == CapturePurpose.DataSync
         val previousModules = backgroundSync.modules
-        val unresolved = if (!capturing && backgroundSync.status == SyncIndicatorStatus.PartialOrFailed) backgroundSync.issues else emptyList()
+        val unresolved = if (!capturing && backgroundSync.status == SyncIndicatorStatus.PartialOrFailed) {
+            backgroundSync.issues.filter { message -> CaptureKind.entries.any { message.startsWith("${it.label}：") } }
+        } else emptyList()
         backgroundSync = backgroundSync.copy(status = if (capturing) SyncIndicatorStatus.SyncingData else SyncIndicatorStatus.RefreshingSession,
             networkHint = null, issues = unresolved,
             modules = if (capturing) previousModules.map { it.copy(status = SyncStep.Pending, summary = "") } else previousModules)
-        val runner = HeadlessCapture(application, purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues ->
-            startOnlineSave(batch, issues)
+        val runner = HeadlessCapture(application, purpose, if (capturing) data?.rawPlan?.sourceId else null) { batch, issues, sessions ->
+            startOnlineSave(batch, issues, sessions = sessions)
         }
         headless = runner
         backgroundJob = viewModelScope.launch {
@@ -173,7 +179,7 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
                 val now = Instant.now().epochSecond
                 val issues = (unresolved + outcome.issues).distinct()
                 val status = when {
-                    outcome.needsAuth -> SyncIndicatorStatus.NeedsAuth
+                    outcome.sessions.portal == SessionHealth.Expired -> SyncIndicatorStatus.NeedsAuth
                     outcome.batch != null -> backgroundSync.status
                     issues.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
                     capturing -> SyncIndicatorStatus.UpToDate
@@ -181,12 +187,8 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
                 }
                 backgroundSync = backgroundSync.copy(
                     status = status,
-                    session = when {
-                        outcome.needsAuth -> SessionHealth.Expired
-                        outcome.sessionVerified -> SessionHealth.Valid
-                        else -> backgroundSync.session
-                    },
-                    sessionCheckedAt = if (outcome.sessionVerified || outcome.needsAuth) now else backgroundSync.sessionCheckedAt,
+                    sessions = outcome.sessions,
+                    sessionCheckedAt = now,
                     lastSuccessAt = if (status == SyncIndicatorStatus.UpToDate) now else backgroundSync.lastSuccessAt,
                     modules = if (capturing) backgroundSync.modules else previousModules,
                     issues = issues,
@@ -260,7 +262,10 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
 
     private fun canStartBackgroundSync() = foregroundCaptures == 0 && backgroundJob?.isActive != true
 
-    fun startOnlineSave(batch: CaptureBatch, issues: List<String>, checkedAt: Long = Instant.now().epochSecond) =
+    fun startOnlineSave(
+        batch: CaptureBatch, issues: List<String>, checkedAt: Long = Instant.now().epochSecond,
+        sessions: CampusSessions = CampusSessions(academic = SessionHealth.Valid),
+    ) =
         viewModelScope.async {
             dataAccess.withLock {
                 val (summaries, latest) = try {
@@ -272,21 +277,28 @@ internal class ToolkitModel(private val application: Application) : AndroidViewM
                     throw error
                 }
                 data = latest
-                recordOnlineResult(summaries, checkedAt, issues)
+                recordOnlineResult(summaries, checkedAt, issues, sessions)
             }
         }
 
-    fun recordCaptureFailure(issues: List<String>) = recordOnlineResult(emptyMap(), Instant.now().epochSecond, issues)
+    fun recordCaptureFailure(issues: List<String>, sessions: CampusSessions = CampusSessions()) =
+        recordOnlineResult(emptyMap(), Instant.now().epochSecond, issues, sessions)
 
-    private fun recordOnlineResult(summaries: Map<CaptureKind, String>, checkedAt: Long, issues: List<String>) {
+    private fun recordOnlineResult(
+        summaries: Map<CaptureKind, String>, checkedAt: Long, issues: List<String>, sessions: CampusSessions,
+    ) {
         val attempted = summaries.keys + CaptureKind.entries.filter { kind -> issues.any { it.startsWith("${kind.label}：") } }
         val unresolved = backgroundSync.issues.filter { message ->
             CaptureKind.entries.any { it !in attempted && message.startsWith("${it.label}：") }
         } + issues
         backgroundSync = backgroundSync.copy(
-            status = if (unresolved.isEmpty()) SyncIndicatorStatus.UpToDate else SyncIndicatorStatus.PartialOrFailed,
-            session = if (summaries.isNotEmpty()) SessionHealth.Valid else backgroundSync.session,
-            sessionCheckedAt = if (summaries.isNotEmpty()) checkedAt else backgroundSync.sessionCheckedAt,
+            status = when {
+                sessions.portal == SessionHealth.Expired -> SyncIndicatorStatus.NeedsAuth
+                unresolved.isNotEmpty() -> SyncIndicatorStatus.PartialOrFailed
+                else -> SyncIndicatorStatus.UpToDate
+            },
+            sessions = sessions,
+            sessionCheckedAt = checkedAt,
             lastSuccessAt = if (summaries.isNotEmpty() && issues.isEmpty()) checkedAt else backgroundSync.lastSuccessAt,
             modules = backgroundSync.modules.map { module ->
                 val summary = summaries[module.kind]

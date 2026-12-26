@@ -135,7 +135,13 @@ class CaptureReviewUiTest {
     fun progressViewKeepsCompletedModulesAndObservesTheNextSavedResult() = withModel { model ->
         val grades = listOf(CourseRecord(kch = "MED01", kcmc = "医学导论", cj = "优秀"))
         val issue = "考表：需要重新登录数字徐医"
-        runBlocking(Dispatchers.Main) { model.startOnlineSave(CaptureBatch(grades = grades), listOf(issue)).await() }
+        val access = CampusSession()
+        access.academicVerified()
+        access.academicDenied()
+        access.loginFormRequired()
+        runBlocking(Dispatchers.Main) {
+            model.startOnlineSave(CaptureBatch(grades = grades), listOf(issue), sessions = access.sessions).await()
+        }
         val previous = compose.runOnUiThread { model.backgroundSync }
         val close = compose.activity::finish
         compose.setContent {
@@ -148,11 +154,13 @@ class CaptureReviewUiTest {
             }
         }
         compose.onNodeWithText("同步进度").assertIsDisplayed()
-        compose.onNodeWithText("重试同步").assertIsDisplayed()
+        compose.onNodeWithText("去登录数字徐医").assertIsDisplayed()
+        compose.onNodeWithText("数字徐医登录已过期，离线数据仍可查看").assertIsDisplayed()
         assertEquals(previous, compose.runOnIdle { model.backgroundSync })
         val exams = ExamCapture("2026/3", "第一学期", emptyList())
         runBlocking(Dispatchers.Main) { model.startOnlineSave(CaptureBatch(exams = exams), emptyList()).await() }
         compose.onNodeWithText("已是最新").assertIsDisplayed()
+        compose.onNodeWithText("教学管理平台会话有效").assertIsDisplayed()
         compose.onNodeWithText("立即同步全部").assertIsDisplayed()
         assertEquals(SyncStep.Complete, model.backgroundSync.modules.single { it.kind == CaptureKind.Grades }.status)
         assertEquals(SyncStep.Complete, model.backgroundSync.modules.single { it.kind == CaptureKind.Exams }.status)

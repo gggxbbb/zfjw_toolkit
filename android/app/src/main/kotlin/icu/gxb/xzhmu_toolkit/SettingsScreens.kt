@@ -215,7 +215,7 @@ private fun SyncSettings(preferences: SyncPreferences, model: ToolkitModel) {
             divider = true, enabled = preferences.autoOnLaunch && enabled,
             onClick = { chooseInterval = true }, trailing = { SettingsArrow() })
         SyncSettingSwitch("启动时静默刷新登录态", Icons.Rounded.Key,
-            "后台检查并刷新数字徐医会话。学校会话到期后需要重新登录。", preferences.keepSessionAlive, enabled, divider = true) {
+            "检查教务会话，过期时自动通过数字徐医重新连接教学管理平台。", preferences.keepSessionAlive, enabled, divider = true) {
             model.setting(keepSessionAliveFlag, it)
         }
         SyncSettingSwitch("仅在 Wi-Fi 下后台联网", Icons.Rounded.Wifi,

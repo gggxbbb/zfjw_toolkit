@@ -4,7 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StartupSyncSchedulerTest {
-    private val available = SyncEnvironment(hasCookie = true, connected = true, wifi = true)
+    private val available = SyncEnvironment(hasPortalCookie = true, hasAcademicCookie = true, connected = true, wifi = true)
+    private val signedOut = available.copy(hasPortalCookie = false, hasAcademicCookie = false)
     private val enabled = SyncPreferences(autoOnLaunch = true, keepSessionAlive = true, wifiOnly = true)
     private val now = 1_795_934_503L
 
@@ -12,14 +13,15 @@ class StartupSyncSchedulerTest {
     fun manualRefreshRespectsSessionAndConnectivityRegardlessOfAutomaticSchedule() {
         fun decision(
             settings: SyncPreferences = SyncPreferences(), network: SyncEnvironment = available,
-            session: SessionHealth = SessionHealth.Valid, foreground: Int = 0, running: Boolean = false,
-        ) = manualSyncDecision(settings, network, session, foreground, running)
+            foreground: Int = 0, running: Boolean = false,
+        ) = manualSyncDecision(settings, network, foreground, running)
 
         assertEquals(ManualSyncDecision.Start, decision())
         assertEquals(ManualSyncDecision.Start, decision(enabled.copy(lastSilentAt = now)))
-        assertEquals(ManualSyncDecision.Start, decision(network = available.copy(wifi = false), session = SessionHealth.Unknown))
-        assertEquals(ManualSyncDecision.SignIn, decision(network = available.copy(hasCookie = false)))
-        assertEquals(ManualSyncDecision.SignIn, decision(session = SessionHealth.Expired))
+        assertEquals(ManualSyncDecision.Start, decision(network = available.copy(wifi = false)))
+        assertEquals(ManualSyncDecision.SignIn, decision(network = signedOut))
+        assertEquals(ManualSyncDecision.Start, decision(network = available.copy(hasAcademicCookie = false)))
+        assertEquals(ManualSyncDecision.Start, decision(network = available.copy(hasPortalCookie = false)))
         assertEquals(ManualSyncDecision.Offline, decision(network = available.copy(connected = false)))
         assertEquals(ManualSyncDecision.WifiRequired, decision(enabled, available.copy(wifi = false)))
         assertEquals(ManualSyncDecision.Busy, decision(foreground = 1))
@@ -29,7 +31,9 @@ class StartupSyncSchedulerTest {
     @Test
     fun skipsMissingCookiesAndUnsuitableNetworks() {
         assertEquals(StartupSyncDecision.NoCookie,
-            StartupSyncScheduler().decide(enabled, available.copy(hasCookie = false), now, 0))
+            StartupSyncScheduler().decide(enabled, signedOut, now, 0))
+        assertEquals(StartupSyncDecision.DataSync,
+            StartupSyncScheduler().decide(enabled, available.copy(hasAcademicCookie = false), now, 0))
         assertEquals(StartupSyncDecision.Offline,
             StartupSyncScheduler().decide(enabled, available.copy(connected = false), now, 0))
         assertEquals(StartupSyncDecision.Offline,
