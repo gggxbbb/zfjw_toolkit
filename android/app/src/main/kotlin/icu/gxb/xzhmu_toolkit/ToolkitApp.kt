@@ -114,7 +114,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
     val tabs = Destination.entries.filter { it.icon != null }
     val tabRoutes = tabs.map { it.name }.toSet()
     fun openTab(destination: Destination) {
-        if (route == destination.name) return
+        if (nav.currentDestination?.route == destination.name) return
         nav.navigate(destination.name) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
             restoreState = true
@@ -154,8 +154,10 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                 val compactHeight = maxHeight < 480.dp
                 val useRail = maxWidth >= 840.dp || (maxWidth >= 600.dp && compactHeight)
                 val toolsInRail = useRail && !compactHeight
-                val root = data != null && route in tabRoutes
+                val selectedTab = tabs.firstOrNull { it.name == route }
+                val root = data != null && selectedTab != null
                 val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val showPill = root && !useRail && !keyboardVisible
                 val gestureArea = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
                 val settings: @Composable () -> Unit = {
                     IconButton(onClick = { open(Destination.Settings) }, enabled = !model.busy) {
@@ -176,7 +178,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                     if (root && useRail) NavigationRail {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                             for (destination in tabs) {
-                                val selected = route == destination.name
+                                val selected = selectedTab == destination
                                 NavigationRailItem(selected, { openTab(destination) },
                                     icon = { Icon(checkNotNull(if (selected) destination.selectedIcon else destination.icon), null) },
                                     modifier = Modifier.semantics { contentDescription = destination.title },
@@ -265,16 +267,12 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                     }
                 }
                 AnimatedVisibility(
-                    visible = root && !useRail && !keyboardVisible,
+                    visible = showPill,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
                     enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
                     exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 },
                 ) {
-                    FloatingNavPill {
-                        for (destination in tabs) FloatingNavItem(destination, route == destination.name, !model.busy) {
-                            openTab(destination)
-                        }
-                    }
+                    FloatingNavPill(tabs, selectedTab, enabled = showPill && !model.busy, onSelect = ::openTab)
                 }
                 BackHandler(enabled = model.busy) {}
                 if (syncSheet) SyncStatusView(model, fullScreen = false, dismiss = { syncSheet = false }) { destination ->
