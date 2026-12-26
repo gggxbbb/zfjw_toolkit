@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun PlanGoalSummary(
-    data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, open: (Destination) -> Unit, editGoals: () -> Unit,
+    data: ToolkitData, progress: PlanProgress, degreeOnly: Boolean, open: (Destination) -> Unit, editGoals: () -> Unit,
 ) {
     val plan = data.plan
     HomeCardSurface {
@@ -71,7 +71,7 @@ internal fun PlanGoalSummary(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            val completed = stats.all.totalCredits
+            val completed = progress.stats.all.totalCredits
             val total = plan.graduationCredits
             FlowRow(
                 Modifier.fillMaxWidth(),
@@ -89,7 +89,7 @@ internal fun PlanGoalSummary(
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
             )
             val target = data.goals.getValue(if (degreeOnly) Goal.DegreeTarget else Goal.TotalTarget)
-            val analysis = remember(stats, plan, target, degreeOnly) { analyzeTarget(stats, plan, target, degreeOnly) }
+            val analysis = remember(progress, plan, target, degreeOnly) { analyzeTarget(progress, plan, target, degreeOnly) }
             GoalPrediction(analysis, target, degreeOnly, editGoals)
         }
     }

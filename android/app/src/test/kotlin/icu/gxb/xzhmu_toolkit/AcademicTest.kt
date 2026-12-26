@@ -60,7 +60,7 @@ class AcademicTest {
         val stats = computeStats(listOf(record))
         val course = PlannedCourse("2", "计划课程", 6.0, "2026", "1", "是")
         val plan = TeachingPlan("", 10.0, listOf(course))
-        val analysis = analyzeTarget(stats, plan, 3.0, true)
+        val analysis = analyzeTarget(PlanProgress(plan.courses, stats), plan, 3.0, true)
         assertEquals(3.0, analysis.required!!, 0.0001)
         assertEquals(3.6, analysis.project(4.0), 0.0001)
     }

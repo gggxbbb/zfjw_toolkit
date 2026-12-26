@@ -105,16 +105,61 @@ internal data class TargetAnalysis(
         else ((currentGpa ?: 0.0) * completed + gpa * remaining) / basis
 }
 
-private fun PlannedCourse.matches(record: CourseRecord) = key == record.key || (name.isNotEmpty() && name == record.kcmc)
+private val physicalEducation = setOf("体育", "大学体育")
+private val sportsProjects = physicalEducation + setOf(
+    "羽毛球", "乒乓球", "网球", "篮球", "足球", "排球", "气排球", "橄榄球", "棒垒球",
+    "体能", "体能训练", "跆拳道", "武术", "太极拳", "散打", "健身气功", "八段锦",
+    "健美操", "啦啦操", "体育舞蹈", "瑜伽", "健身健美", "游泳", "田径", "定向运动", "保健体育",
+)
+private val stageNumbers = listOf("1一Ⅰ１", "2二Ⅱ２", "3三Ⅲ３", "4四Ⅳ４")
+private val parenthesizedStage = Regex("""[(（](.)[)）]$""")
 
-internal fun isDegreePlannedCourse(stats: GradeStats, course: PlannedCourse) =
-    course.sfxwkc.contains("是") || stats.rows.any { it.degree && course.matches(it) }
+private fun physicalEducationStage(name: String, subjects: Set<String>): Int? {
+    val course = cleanField(name).replace(parenthesizedStage, "$1")
+    if (course.dropLast(1) !in subjects) return null
+    val stage = stageNumbers.indexOfFirst { course.last() in it }
+    return (stage + 1).takeIf { it > 0 }
+}
 
-internal fun analyzeTarget(stats: GradeStats, plan: TeachingPlan, target: Double, degreeOnly: Boolean): TargetAnalysis {
+internal class PlanProgress(courses: List<PlannedCourse>, val stats: GradeStats) {
+    private val coursesByGrade: Map<String, List<PlannedCourse>>
+    private val gradesByCourse: Map<PlannedCourse, List<CourseRecord>>
+    val pending: List<PlannedCourse>
+
+    init {
+        val byCode = courses.groupBy(PlannedCourse::key)
+        val byName = courses.filter { it.name.isNotEmpty() }.groupBy(PlannedCourse::name)
+        val pe = courses.groupBy { physicalEducationStage(it.name, physicalEducation) }
+        val records = stats.rows + stats.exempt
+        coursesByGrade = records.associateBy(CourseRecord::key) { record ->
+            // 计划单列具体项目时优先使用原课程，避免同一条成绩同时抵扣两门课程。
+            val direct = byCode[record.key].orEmpty() + byName[record.name].orEmpty()
+            if (direct.isNotEmpty()) return@associateBy direct.distinct()
+            val stage = physicalEducationStage(record.name, sportsProjects) ?: return@associateBy emptyList()
+            listOfNotNull(pe[stage]?.singleOrNull())
+        }
+        gradesByCourse = records.flatMap { record ->
+            coursesByGrade.getValue(record.key).map { it to record }
+        }.groupBy({ it.first }, { it.second })
+        pending = courses.filterNot { it in gradesByCourse }.distinctBy(PlannedCourse::key)
+    }
+
+    fun matchesQuery(record: CourseRecord, query: String) =
+        record.name.contains(query, true) || record.key.contains(query, true) ||
+            coursesByGrade[record.key].orEmpty().any { it.name.contains(query, true) || it.key.contains(query, true) }
+
+    fun isDegree(course: PlannedCourse) = course.sfxwkc.contains("是") ||
+        gradesByCourse[course].orEmpty().any { !it.exempt && it.degree }
+
+    fun hasPassed(course: PlannedCourse) = gradesByCourse[course].orEmpty().any { !it.exempt && it.passed }
+}
+
+internal fun analyzeTarget(progress: PlanProgress, plan: TeachingPlan, target: Double, degreeOnly: Boolean): TargetAnalysis {
+    val stats = progress.stats
     val selected = if (degreeOnly) stats.degree else stats.all
     val completed = selected.totalCredits
-    val degreeCourses = if (degreeOnly) plan.courses.filter { isDegreePlannedCourse(stats, it) } else emptyList()
-    val remainingCourses = degreeCourses.filter { course -> stats.rows.none { it.passed && course.matches(it) } }
+    val degreeCourses = if (degreeOnly) plan.courses.filter(progress::isDegree) else emptyList()
+    val remainingCourses = degreeCourses.filterNot(progress::hasPassed)
     val remaining = if (degreeOnly) remainingCourses.sumOf(PlannedCourse::credits)
         else (plan.graduationCredits - completed).coerceAtLeast(0.0)
     val basis = if (degreeOnly) completed + remaining else plan.graduationCredits

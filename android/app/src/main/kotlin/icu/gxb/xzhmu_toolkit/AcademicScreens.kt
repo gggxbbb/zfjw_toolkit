@@ -107,12 +107,7 @@ private fun GradesScreen(
     var hiding by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val stats = remember(data.stats) { data.stats ?: computeStats(emptyList()) }
-    val planned = remember(data.plan, stats) {
-        val existing = stats.rows + stats.exempt
-        val keys = existing.map(CourseRecord::key).toSet()
-        val names = existing.map(CourseRecord::name).toSet()
-        data.plan?.courses.orEmpty().filter { it.key !in keys && it.name !in names }.distinctBy(PlannedCourse::key)
-    }
+    val progress = remember(data.plan, stats) { PlanProgress(data.plan?.courses.orEmpty(), stats) }
     val semesters = remember(stats, degreeOnly) { stats.semesters(degreeOnly).toMap() }
     val hiddenCount = remember(data.recordOverrides) { data.recordOverrides.patches.count { it.deleted } }
     val matchingTerm = query.trim()
@@ -120,10 +115,10 @@ private fun GradesScreen(
     val filtering = searching || degreeOnly
     val searchExpanded = rememberSaveable(matchingTerm, failingOnly, degreeOnly) { mutableStateOf(emptyMap<String, Boolean>()) }
     var expanded by if (searching) searchExpanded else regularExpanded
-    val records = remember(data.grades, stats.selectedAttemptIndices, degreeOnly, failingOnly, sortByScore, matchingTerm) {
+    val records = remember(data.grades, progress, degreeOnly, failingOnly, sortByScore, matchingTerm) {
         val grouped = data.grades.mapIndexedNotNull { index, record ->
             val matches = (!degreeOnly || record.degree) && (!failingOnly || (!record.exempt && !record.passed)) &&
-                (record.name.contains(matchingTerm, ignoreCase = true) || record.key.contains(matchingTerm, ignoreCase = true))
+                progress.matchesQuery(record, matchingTerm)
             if (matches) GradeListEntry(record, superseded = index !in stats.selectedAttemptIndices) else null
         }.sortedByDescending { it.record.semesterOrder }.groupBy { it.record.semester }
         if (!sortByScore) grouped
@@ -134,8 +129,8 @@ private fun GradesScreen(
             )
         }
     }
-    val pending = remember(planned, stats, degreeOnly, matchingTerm) {
-        planned.filter { (!degreeOnly || isDegreePlannedCourse(stats, it)) &&
+    val pending = remember(progress, degreeOnly, matchingTerm) {
+        progress.pending.filter { (!degreeOnly || progress.isDegree(it)) &&
             (it.name.contains(matchingTerm, true) || it.key.contains(matchingTerm, true)) }
     }
     val changeScope = { degreeOnly = !degreeOnly }
@@ -167,12 +162,12 @@ private fun GradesScreen(
                     item(key = "gpa-hero") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Column(Modifier.weight(1f)) { GpaHero(data, stats, degreeOnly, changeScope) }
-                            Column(Modifier.weight(1f)) { PlanGoalSummary(data, stats, degreeOnly, open) { editGoals = true } }
+                            Column(Modifier.weight(1f)) { PlanGoalSummary(data, progress, degreeOnly, open) { editGoals = true } }
                         }
                     }
                 } else {
                     item(key = "gpa-hero") { GpaHero(data, stats, degreeOnly, changeScope) }
-                    item(key = "plan-goal") { PlanGoalSummary(data, stats, degreeOnly, open) { editGoals = true } }
+                    item(key = "plan-goal") { PlanGoalSummary(data, progress, degreeOnly, open) { editGoals = true } }
                 }
             }
             if (data.stats != null) {

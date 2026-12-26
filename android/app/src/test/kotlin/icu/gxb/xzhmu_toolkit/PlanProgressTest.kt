@@ -1,0 +1,76 @@
+package icu.gxb.xzhmu_toolkit
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlanProgressTest {
+    private val pe = (1..4).map {
+        PlannedCourse("PJ1308030$it", "体育$it", if (it == 1) 1.5 else 2.0, "", "", "否")
+    }
+    private val projects = listOf(
+        CourseRecord(kch = "2301036", kcmc = "羽毛球1", xf = "1.5"),
+        CourseRecord(kch = "2301035N2", kcmc = "乒乓球2", xf = "2"),
+        CourseRecord(kch = "2301022L3", kcmc = "体能3", xf = "2"),
+        CourseRecord(kch = "2301043T4", kcmc = "跆拳道4", xf = "2"),
+    )
+
+    @Test
+    fun sportsProjectsCoverOnlyTheirOwnNumberedCourses() {
+        val stats = computeStats(projects.reversed())
+        val progress = PlanProgress(pe, stats)
+        assertTrue(progress.pending.isEmpty())
+        assertEquals(7.5, stats.all.totalCredits, 0.0)
+        for ((index, project) in projects.withIndex()) {
+            assertTrue(progress.matchesQuery(project, pe[index].name))
+            assertTrue(progress.matchesQuery(project, pe[index].code))
+            assertTrue(progress.matchesQuery(project, project.name))
+            assertFalse(progress.matchesQuery(project, pe[(index + 1) % pe.size].name))
+        }
+    }
+
+    @Test
+    fun aMissingStageStaysPendingEvenWithAnotherNumberedCourseOrRepeatAttempt() {
+        val records = projects - projects[2] + projects[1] + CourseRecord(kcmc = "大学英语3", xf = "2")
+        val progress = PlanProgress(pe, computeStats(records))
+        assertEquals(listOf(pe[2]), progress.pending)
+    }
+
+    @Test
+    fun aProjectListedSeparatelyInThePlanCannotAlsoCoverTheGeneralCourse() {
+        val project = projects.first()
+        val byName = PlannedCourse("", project.name, 1.5, "", "", "否")
+        val byCode = byName.copy(code = project.key, name = "羽毛球")
+        for (course in listOf(byName, byCode)) {
+            val progress = PlanProgress(pe + course, computeStats(listOf(project)))
+            assertEquals(pe, progress.pending)
+            assertFalse(progress.matchesQuery(project, "体育"))
+        }
+    }
+
+    @Test
+    fun unnumberedProjectsAndAmbiguousPlanStagesRemainUnassigned() {
+        val duplicate = pe[0].copy(code = "", name = "大学体育（Ⅰ）")
+        val plan = pe + duplicate
+        val stats = computeStats(listOf(projects.first(), CourseRecord(kcmc = "羽毛球")))
+        assertEquals(plan, PlanProgress(plan, stats).pending)
+    }
+
+    @Test
+    fun degreeForecastChecksPassingGradesAndKeepsExemptCreditsSeparate() {
+        val courses = pe.map { it.copy(sfxwkc = "是") }
+        val plan = TeachingPlan("", 7.5, courses)
+        val stats = computeStats(listOf(
+            CourseRecord(kcmc = "篮球（１）", cj = "通过", sfxwkc = "是", xf = "1.5"),
+            CourseRecord(kcmc = "网球Ⅱ", cj = "不及格", sfxwkc = "是", xf = "2"),
+            CourseRecord(kcmc = "排球三", cj = "免修", sfxwkc = "是", xf = "2"),
+        ))
+        val progress = PlanProgress(courses, stats)
+        assertEquals(listOf(courses.last()), progress.pending)
+        val degree = analyzeTarget(progress, plan, 3.0, true)
+        assertEquals(3, degree.remainingCourseCount)
+        assertEquals(6.0, degree.remaining, 0.0)
+        assertEquals(4.0, analyzeTarget(progress, plan, 3.0, false).remaining, 0.0)
+    }
+}
