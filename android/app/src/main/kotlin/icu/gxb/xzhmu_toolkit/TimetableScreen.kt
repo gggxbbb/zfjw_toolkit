@@ -3,9 +3,21 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -16,11 +28,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -66,6 +80,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,8 +102,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -105,10 +124,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.drop
+import kotlin.math.roundToInt
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -192,6 +218,11 @@ internal fun TimetableScreen(
             else -> history = false
         }
     }
+    // 五个操作按钮和边距占用约 260 dp。窄屏将同一个菜单的入口合并到周次标题。
+    val mergeWeekMenu = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.width.toDp() < 260.dp + 84.dp * fontScale
+    }
+    val haptic = LocalHapticFeedback.current
     BackHandler(history, closeHistory)
     ToolkitScreen(
         title = when {
@@ -201,7 +232,10 @@ internal fun TimetableScreen(
             else -> "课表"
         },
         titleContent = if (term != null && !history) ({
-            WeekTitle(term, week, today, actualWeek, { chooseWeek = true }) { model.selectedWeek = null }
+            WeekTitle(term, week, today, actualWeek, mergeWeekMenu, { chooseWeek = true }, { model.selectedWeek = it }) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                model.selectedWeek = null
+            }
         }) else null,
         back = if (history) closeHistory else null,
         actions = {
@@ -231,7 +265,7 @@ internal fun TimetableScreen(
                             textAlign = TextAlign.Center, autoSize = TextAutoSize.StepBased(9.sp, 12.sp))
                     }
                 }
-                IconButton(onClick = { chooseWeek = true }, enabled = !model.busy) {
+                if (!mergeWeekMenu) IconButton(onClick = { chooseWeek = true }, enabled = !model.busy) {
                     Icon(Icons.Rounded.MoreVert, "课表更多选项")
                 }
             }
@@ -372,7 +406,11 @@ internal fun TimetableScreen(
                             val selected = choice == week
                             val isActual = choice == actualWeek
                             Surface(
-                                onClick = { model.selectedWeek = choice; chooseWeek = false },
+                                onClick = {
+                                    if (!selected) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    model.selectedWeek = choice
+                                    chooseWeek = false
+                                },
                                 modifier = Modifier.weight(1f).semantics {
                                     contentDescription = "第 $choice 周" + if (isActual) "，本周" else ""
                                 },
@@ -516,20 +554,62 @@ private fun TimetableTerm.shortLabel(): String {
 }
 
 @Composable
-private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWeek: Int?, choose: () -> Unit, reset: () -> Unit) {
+private fun WeekTitle(
+    term: TimetableTerm, week: Int, today: LocalDate, actualWeek: Int?, mergeWeekMenu: Boolean,
+    choose: () -> Unit, select: (Int) -> Unit, reset: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val captionStyle = MaterialTheme.typography.labelSmall
+    val haptic = LocalHapticFeedback.current
+    val enabled = !LocalBusy.current
+    val layoutDirection = LocalLayoutDirection.current
+    val onSelect by rememberUpdatedState(select)
+    var preview by remember(term, week, enabled, layoutDirection) { mutableStateOf<Int?>(null) }
+    val shown = preview ?: week
     Column {
-        Row(Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(role = Role.Button, onClick = choose)
+        Row(Modifier.clip(MaterialTheme.shapes.extraSmall)
+            .pointerInput(term, week, enabled, layoutDirection) {
+                if (!enabled || term.weeks < 2) return@pointerInput
+                val step = 24.dp.toPx() * if (layoutDirection == LayoutDirection.Rtl) -1 else 1
+                var start = 0f
+                detectDragGestures(
+                    orientationLock = Orientation.Horizontal,
+                    shouldAwaitTouchSlop = { true },
+                    onDragStart = { down, _, _ -> start = down.position.x },
+                    onDragCancel = { preview = null },
+                    onDragEnd = {
+                        val target = preview
+                        preview = null
+                        if (target != null && target != week) onSelect(target)
+                    },
+                ) { change, _ ->
+                    val next = (week + ((change.position.x - start) / step).roundToInt()).coerceIn(1, term.weeks)
+                    if (next != (preview ?: week)) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    preview = next
+                }
+            }
+            .clickable(enabled = enabled, role = Role.Button, onClick = choose)
             .semantics { contentDescription = "选择教学周，当前第 $week 周" }, verticalAlignment = Alignment.CenterVertically) {
-            Text("第 $week 周", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge,
-                maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 22.sp))
-            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(19.dp))
+            AnimatedContent(shown, Modifier.weight(1f, fill = false).clipToBounds(), transitionSpec = {
+                val direction = if (targetState > initialState) 1 else -1
+                (slideInVertically(tween(140)) { direction * it } + fadeIn(tween(110))) togetherWith
+                    (slideOutVertically(tween(140)) { -direction * it } + fadeOut(tween(100)))
+            }, label = "教学周滚动") { number ->
+                Text("第 $number 周", style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 22.sp))
+            }
+            if (mergeWeekMenu) Icon(Icons.Rounded.MoreVert, "课表更多选项", Modifier.size(19.dp))
+            else Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(19.dp))
         }
         BoxWithConstraints {
-            val away = actualWeek in 1..term.weeks && week != actualWeek
+            val away = preview == null && actualWeek in 1..term.weeks && week != actualWeek
             val compact = maxWidth < (if (away) 206.dp else 158.dp) * LocalDensity.current.fontScale
             val status = when {
+                preview != null -> {
+                    val monday = term.dateFor(shown, 1)
+                    val sunday = term.dateFor(shown, 7)
+                    "${monday.monthValue}/${monday.dayOfMonth} – ${sunday.monthValue}/${sunday.dayOfMonth}"
+                }
                 actualWeek == null -> term.shortLabel()
                 actualWeek < 1 -> if (compact) "尚未开学" else "尚未开学 · ${term.shortLabel()}"
                 actualWeek > term.weeks -> if (compact) "假期中" else "假期中 · ${term.shortLabel()}"
@@ -543,7 +623,7 @@ private fun WeekTitle(term: TimetableTerm, week: Int, today: LocalDate, actualWe
                     Text(
                         "回本周",
                         Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * 0.5f).clip(CircleShape).background(colors.secondaryContainer)
-                            .clickable(role = Role.Button, onClick = reset)
+                            .clickable(enabled = enabled, role = Role.Button, onClick = reset)
                             .semantics { contentDescription = "回本周" }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         style = captionStyle, color = colors.onSecondaryContainer, maxLines = 1,
@@ -570,8 +650,10 @@ private fun WeekPager(
     }
     LaunchedEffect(pager, haptic) {
         snapshotFlow { pager.settledPage }.drop(1).collect { index ->
-            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-            if (requested != index + 1) onSelect(index + 1)
+            if (requested != index + 1) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onSelect(index + 1)
+            }
         }
     }
     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().testTag("周课表")) { index ->
@@ -671,7 +753,34 @@ private fun WeekGrid(
         val rowOffset = top(passedPeriods + 1) + rowHeight * (position - passedPeriods)
         if (position == 5f || position == 10f) rowOffset - periodGap / 2 else rowOffset
     } else null
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val targets = remember(blocks, other, days, metrics) { TouchTargets<WeekPreview>() }
+    val enabled = !LocalBusy.current
+    val held = remember(targets, enabled) { mutableStateOf<HeldBlock?>(null) }
+    val haptic = LocalHapticFeedback.current
+    BoxWithConstraints(Modifier.fillMaxWidth().then(targets.container).pointerInput(targets, enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val initial = targets.at(down.position) ?: return@awaitEachGesture
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            held.value = HeldBlock(initial, press.position)
+            try {
+                // 长按成立后先处理移动和抬手，避免触发下层的翻周或详情点击。
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == press.id } ?: break
+                    change.consume()
+                    if (!change.pressed || event.changes.size != 1) break
+                    val next = targets.at(change.position)
+                    if (next != null && next != held.value?.item) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    held.value = next?.let { HeldBlock(it, change.position) }
+                }
+            } finally {
+                held.value = null
+            }
+        }
+    }) {
         val dayWidth = (maxWidth - trackWidth) / days
         val gridLineColor = scheme.outlineVariant.copy(alpha = 0.22f)
         val breakLineColor = scheme.outlineVariant.copy(alpha = 0.48f)
@@ -725,7 +834,9 @@ private fun WeekGrid(
                         for (candidate in other.filter { it.session.day == day + 1 }) {
                             val row = candidate.session
                             CourseBlock(row, muted, Modifier.offset(y = top(row.start)).width(dayWidth)
-                                .height(blockHeight(row.start, row.end)), weeks = candidate.weeks) { openOther(candidate) }
+                                .height(blockHeight(row.start, row.end))
+                                .then(targets.item(WeekPreview(WeekBlock.Course(row), candidate.weeks))),
+                                weeks = candidate.weeks) { openOther(candidate) }
                         }
                         for (group in groups) {
                             val choices = group.placements.map(PlacedBlock::block)
@@ -737,11 +848,13 @@ private fun WeekGrid(
                                 val start = choices.minOf { it.start }
                                 val end = choices.maxOf { it.end }
                                 WeekTile(first, choices, colorOrder, Modifier.offset(y = top(start)).width(dayWidth)
-                                    .height(blockHeight(start, end)), true) { open(choices) }
+                                    .height(blockHeight(start, end))
+                                    .then(targets.item(WeekPreview(first, conflicts = choices.size))), true) { open(choices) }
                             } else {
                                 for ((block, lane) in group.placements) {
                                     WeekTile(block, choices, colorOrder, Modifier.offset(x = laneWidth * lane, y = top(block.start))
-                                        .width(laneWidth).height(blockHeight(block.start, block.end)), false) { open(listOf(block)) }
+                                        .width(laneWidth).height(blockHeight(block.start, block.end))
+                                        .then(targets.item(WeekPreview(block))), false) { open(listOf(block)) }
                                 }
                             }
                         }
@@ -763,6 +876,67 @@ private fun WeekGrid(
                 .semantics { contentDescription = "当前时间 $time" },
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp, fontFeatureSettings = "tnum"),
                 color = scheme.onPrimary, maxLines = 1)
+        }
+        WeekPreviewPopup(held)
+    }
+}
+
+private data class WeekPreview(val block: WeekBlock, val weeks: List<Int> = emptyList(), val conflicts: Int = 1)
+private data class HeldBlock(val item: WeekPreview, val position: Offset)
+
+@Composable
+private fun WeekPreviewPopup(held: State<HeldBlock?>) {
+    val (item, point) = held.value ?: return
+    val density = LocalDensity.current
+    val gap = with(density) { 32.dp.roundToPx() }
+    val top = WindowInsets.safeDrawing.getTop(density)
+    val bottom = WindowInsets.safeDrawing.getBottom(density)
+    val position = object : PopupPositionProvider {
+        override fun calculatePosition(
+            anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
+        ): IntOffset {
+            val x = anchorBounds.left + point.x.roundToInt() - popupContentSize.width / 2
+            val y = anchorBounds.top + point.y.roundToInt()
+            val above = y - gap - popupContentSize.height
+            val target = if (above >= top) above else y + gap
+            return IntOffset(
+                x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                target.coerceIn(top, (windowSize.height - bottom - popupContentSize.height).coerceAtLeast(top)),
+            )
+        }
+    }
+    Popup(popupPositionProvider = position) {
+        Surface(
+            Modifier.padding(8.dp).widthIn(max = 300.dp).testTag("课表长按预览"),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            AnimatedContent(item, transitionSpec = {
+                fadeIn(tween(100)) togetherWith fadeOut(tween(70))
+            }, label = "课表预览切换") { preview ->
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    when (val block = preview.block) {
+                        is WeekBlock.Course -> with(block.session) {
+                            Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            if (preview.weeks.isNotEmpty()) Text("非本周 · ${formatWeeks(preview.weeks)}",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            IconLine(Icons.Rounded.AccessTime, "${weekdays[day - 1]} $start–$end 节 · $timeText")
+                            if (location.isNotBlank()) IconLine(Icons.Rounded.LocationOn, location)
+                            val details = listOfNotNull(teacher, teachingType?.label, group, "调课".takeIf { adjusted })
+                                .filter(String::isNotBlank)
+                            if (details.isNotEmpty()) SecondaryText(details.joinToString(" · "))
+                        }
+                        is WeekBlock.Test -> with(block.slot.exam) {
+                            Text("考试 · $name", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            IconLine(Icons.Rounded.AccessTime, "${weekdays[block.day - 1]} · $timeRange")
+                            IconLine(Icons.Rounded.LocationOn, location.ifBlank { "考场待定" })
+                        }
+                    }
+                    if (preview.conflicts > 1) StatusPill("${preview.conflicts} 项时间冲突", Meaning.Warning)
+                }
+            }
         }
     }
 }

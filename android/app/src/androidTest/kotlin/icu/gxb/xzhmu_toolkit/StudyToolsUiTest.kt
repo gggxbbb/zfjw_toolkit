@@ -1,7 +1,10 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -56,9 +59,9 @@ class StudyToolsUiTest {
             backup = store.exportBackup()
             store.saveGrades("manual", listOf(
                 CourseRecord(kch = "101", kcmc = "人体解剖学", xf = "3", cj = "88", sfxwkc = "是",
-                    xnm = "2026", xqm = "3", kcxzmc = "必修"),
+                    xnm = "2026", xqm = "3", xnmmc = "2026-2027", xqmmc = "1", kcxzmc = "必修"),
                 CourseRecord(kch = "202", kcmc = "体育1（羽毛球）", xf = "1", cj = "免修",
-                    xnm = "2026", xqm = "3", kcxzmc = "必修"),
+                    xnm = "2026", xqm = "3", xnmmc = "2026-2027", xqmmc = "1", kcxzmc = "必修"),
             ))
             store.setSetting(teachingPlanKey, plan.toJson())
             store.applyOnlineCapture(CaptureBatch(timetable = TimetableCapture(term, title, sessions),
@@ -109,6 +112,149 @@ class StudyToolsUiTest {
     private fun shot(label: String) {
         compose.waitForIdle()
         captureReviewScreen("study-$label")
+    }
+
+    @Test fun previewsCoursesAndScrubsTeachingWeeksWithoutOpeningDetails() {
+        button("课表").performClick()
+        val title = button("选择教学周，当前第 2 周")
+        val course = compose.onNode(hasContentDescription("内科学，第 2 周", substring = true))
+        val next = compose.onNode(hasContentDescription("外科学，第 2 周", substring = true))
+        val distance = next.fetchSemanticsNode().boundsInRoot.center - course.fetchSemanticsNode().boundsInRoot.center
+        val preview = hasAnyAncestor(hasTestTag("课表长按预览"))
+        course.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNode(preview and hasText("教学楼 101")).assertIsDisplayed()
+        compose.onNode(preview and hasText("张老师")).assertIsDisplayed()
+        shot("course-preview")
+        course.performTouchInput { moveBy(Offset(distance.x, 0f)) }
+        compose.onNodeWithTag("课表长按预览").assertDoesNotExist()
+        course.performTouchInput { moveBy(Offset(0f, distance.y)) }
+        compose.onNode(preview and hasText("实验楼 202")).assertIsDisplayed()
+        shot("course-preview-moved")
+        course.performTouchInput { up() }
+        compose.onNodeWithTag("课表长按预览").assertDoesNotExist()
+        compose.onNodeWithText("上课地点").assertDoesNotExist()
+        title.assertIsDisplayed()
+        course.performTouchInput { click() }
+        text("上课地点").assertIsDisplayed()
+        button("关闭内科学").performClick()
+
+        title.performTouchInput {
+            down(center)
+            moveBy(Offset(48.dp.toPx(), 0f))
+        }
+        compose.onNodeWithText("第 4 周", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("第 2 周课表").assertIsDisplayed()
+        shot("week-drag")
+        title.performTouchInput { cancel() }
+        compose.onNodeWithText("第 2 周", useUnmergedTree = true).assertIsDisplayed()
+        title.performTouchInput {
+            down(center)
+            moveBy(Offset(24.dp.toPx(), 0f))
+            up()
+        }
+        button("选择教学周，当前第 3 周").assertIsDisplayed()
+        compose.onNodeWithTag("第 3 周课表").assertIsDisplayed()
+        button("回本周").performClick()
+        title.assertIsDisplayed()
+        compose.onNodeWithTag("周课表").performTouchInput { swipeLeft() }
+        button("选择教学周，当前第 3 周").assertIsDisplayed()
+    }
+
+    @Test fun scrubsExamDaysAndRestoresTheSelectedDateOnCancel() {
+        button("课表").performClick()
+        timetableAction("查看完整考表")
+        scroll("考表内容", "考试周").performClick()
+        val first = button("${monday.plusDays(7).dayTitle}，2 场考试").assertIsSelected()
+        val third = button("${monday.plusDays(9).dayTitle}，1 场考试")
+        val last = button("${monday.plusDays(13).dayTitle}，0 场考试")
+        val origin = first.fetchSemanticsNode().boundsInRoot.center
+        val toThird = third.fetchSemanticsNode().boundsInRoot.center - origin
+        val toLast = last.fetchSemanticsNode().boundsInRoot.center - origin
+        first.performTouchInput {
+            down(center)
+            moveBy(toThird)
+        }
+        third.assertIsSelected()
+        text("儿科学").assertExists()
+        shot("exam-drag")
+        first.performTouchInput { moveTo(center + toLast) }
+        last.assertIsSelected()
+        text("可复习 14 小时").assertExists()
+        first.performTouchInput { cancel() }
+        first.assertIsSelected()
+        text("距上一场结束 3 小时").assertExists()
+        first.performTouchInput { swipe(center, center + toThird, 350) }
+        third.assertIsSelected()
+        text("10:00–11:30").assertExists()
+        last.performTouchInput { click() }.assertIsSelected()
+        scroll("考试周内容", "可复习 14 小时")
+    }
+
+    @Test fun slidesGradeScopeAndCrossesTheGpaTarget() {
+        button("成绩").performClick()
+        val all = text("全部课程").assertIsSelected()
+        val degree = button("仅看学位课")
+        val from = all.fetchSemanticsNode().boundsInRoot
+        val to = degree.fetchSemanticsNode().boundsInRoot
+        val distance = to.center - from.center
+        all.performTouchInput {
+            down(center)
+            moveBy(distance * 0.6f)
+        }
+        all.assertIsSelected()
+        val indicator = compose.onNodeWithTag("成绩筛选背景").fetchSemanticsNode().boundsInRoot
+        assertEquals(from.center.x + distance.x * 0.6f, indicator.center.x, 2f)
+        assertEquals(from.width + (to.width - from.width) * 0.6f, indicator.width, 2f)
+        shot("scope-drag")
+        all.performTouchInput { cancel() }
+        all.assertIsSelected()
+        all.performTouchInput { swipe(center, center + distance, 300) }
+        degree.assertIsSelected()
+        shot("scope-degree")
+        all.performTouchInput { click() }.assertIsSelected()
+        button("展开目标预测").performClick()
+        val label = "假设剩余课程平均 GPA"
+        // 让预测结果与预设按钮一起滚动到底部导航上方。
+        scroll("成绩内容", "学分核对")
+        val slider = button(label).performScrollTo()
+        fun estimate() = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        slider.performTouchInput { swipe(center, Offset(width * 0.2f, centerY), 350) }
+        shot("gpa-below")
+        assertTrue("滑杆应在目标左侧，当前为 ${estimate()}", estimate() < 2.5f)
+        compose.onNodeWithContentDescription("预计达到目标").assertDoesNotExist()
+        slider.performTouchInput { swipe(Offset(width * 0.2f, centerY), Offset(width * 0.85f, centerY), 500) }
+        shot("gpa-above")
+        assertTrue("滑杆应在目标右侧，当前为 ${estimate()}", estimate() > 3.5f)
+        button("预计达到目标").assertExists()
+        button("$label 2.5").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("预计达到目标").assertDoesNotExist()
+        button("$label 3.5").performClick().assertIsSelected()
+        button("预计达到目标").assertExists()
+    }
+
+    @Test fun animatesSemesterRowsTogetherWithTheHeader() {
+        button("成绩").performClick()
+        val semester = "2026-2027 第1学期"
+        compose.onNodeWithTag("成绩内容").performScrollToKey("semester-$semester")
+        val header = button("收起$semester").performScrollTo()
+        val record = button("查看人体解剖学成绩详情").assertIsDisplayed()
+        val clock = compose.mainClock
+        clock.autoAdvance = false
+        try {
+            header.performClick()
+            clock.advanceTimeBy(100)
+            compose.onNodeWithContentDescription("展开$semester").assertIsDisplayed()
+            if (android.os.Build.VERSION.SDK_INT >= 26 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                record.assertIsDisplayed()
+                shot("semester-closing")
+            }
+        } finally {
+            clock.autoAdvance = true
+        }
+        record.assertDoesNotExist()
+        button("展开$semester").performClick()
+        record.performScrollTo().assertIsDisplayed()
     }
 
     @Test fun reconcilesCreditsCalculatesScoreAndListsUnpostedCourses() {

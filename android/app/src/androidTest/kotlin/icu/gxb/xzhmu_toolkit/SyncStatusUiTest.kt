@@ -1,14 +1,21 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasProgressBarRangeInfo
@@ -40,6 +47,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +55,48 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SyncStatusUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun syncArcChangesShapeAndSettlesOnCompletion() {
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 26 && android.animation.ValueAnimator.areAnimatorsEnabled())
+        val complete = mutableStateOf(false)
+        val clock = compose.mainClock
+        clock.autoAdvance = false
+        fun frame() = compose.onNodeWithTag("同步图标").captureToImage().asAndroidBitmap()
+        try {
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    ToolkitTheme {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.testTag("同步图标")) { SyncProgressIcon(complete.value) }
+                        }
+                    }
+                }
+            }
+            clock.advanceTimeBy(100)
+            val spinner = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+            spinner.assertIsDisplayed()
+            val initial = frame()
+            clock.advanceTimeBy(180)
+            val rotating = frame()
+            captureReviewScreen("sync-rotating")
+            assertFalse(initial.sameAs(rotating))
+            compose.runOnUiThread { complete.value = true }
+            clock.advanceTimeBy(110)
+            val bending = frame()
+            captureReviewScreen("sync-bending")
+            clock.advanceTimeBy(900)
+            val check = frame()
+            captureReviewScreen("sync-check")
+            assertFalse(rotating.sameAs(bending))
+            assertFalse(bending.sameAs(check))
+            clock.advanceTimeBy(200)
+            assertTrue(check.sameAs(frame()))
+            spinner.assertDoesNotExist()
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
 
     @Test
     fun showsTheRefreshIndicatorUntilBothTasksFinish() {

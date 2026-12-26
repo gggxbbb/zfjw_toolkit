@@ -1,5 +1,9 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -13,7 +17,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -76,7 +84,8 @@ private fun ExamWeekBody(
             ?: days.first { it.exams.isNotEmpty() }
         mutableIntStateOf(days.indexOf(day))
     }
-    val day = days[selected]
+    var preview by remember(first) { mutableStateOf<Int?>(null) }
+    val day = days[preview ?: selected]
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ selectWeek(weekIndex - 1) }, enabled = weekIndex > 0) {
@@ -90,7 +99,7 @@ private fun ExamWeekBody(
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, "下一个考试周")
             }
         }
-        ExamDayStrip(days, selected) { selected = it }
+        ExamDayStrip(days, selected, preview, { preview = it }) { selected = it }
         Heading("${day.date.dayTitle} · ${day.exams.size} 场")
         for ((position, exam) in exams.withIndex()) {
             if (exam.start?.toLocalDate() != day.date) continue
@@ -143,25 +152,54 @@ private fun ExamWeekBody(
 }
 
 @Composable
-private fun ExamDayStrip(days: List<ExamDay>, selectedIndex: Int, pick: (Int) -> Unit) {
+private fun ExamDayStrip(
+    days: List<ExamDay>, selectedIndex: Int, preview: Int?, show: (Int?) -> Unit, pick: (Int) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val columns = if (maxWidth >= 252.dp * scale + 24.dp) 7 else 4
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val targets = remember(days.first().date, columns) { TouchTargets<Int>() }
+        Column(targets.container.pointerInput(targets, selectedIndex) {
+            var current = selectedIndex
+            detectHorizontalDragGestures(
+                onDragStart = { current = selectedIndex },
+                onDragCancel = { show(null) },
+                onDragEnd = {
+                    pick(current)
+                    show(null)
+                },
+            ) { change, _ ->
+                val next = targets.at(change.position) ?: return@detectHorizontalDragGestures
+                if (next != current) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                current = next
+                show(next)
+            }
+        }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (row in days.indices.chunked(columns)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (index in row) {
                         val day = days[index]
-                        val active = selectedIndex == index
+                        val active = (preview ?: selectedIndex) == index
                         val amount = day.exams.size
+                        val background by animateColorAsState(when {
+                            active -> scheme.primary
+                            amount > 0 -> scheme.secondaryContainer
+                            else -> scheme.surfaceContainer
+                        }, tween(110), label = "考试日期背景")
+                        val foreground by animateColorAsState(when {
+                            active -> scheme.onPrimary
+                            amount > 0 -> scheme.onSecondaryContainer
+                            else -> scheme.onSurface
+                        }, tween(110), label = "考试日期文字")
+                        val zoom by animateFloatAsState(if (preview == index) 1.045f else 1f, label = "考试日期预览")
                         Surface(onClick = { pick(index) }, shape = MaterialTheme.shapes.medium,
-                            color = when {
-                                active -> scheme.primary
-                                amount > 0 -> scheme.secondaryContainer
-                                else -> scheme.surfaceContainer
-                            },
-                            modifier = Modifier.weight(1f).semantics {
+                            color = background, contentColor = foreground,
+                            modifier = Modifier.weight(1f).then(targets.item(index)).graphicsLayer {
+                                scaleX = zoom
+                                scaleY = zoom
+                            }.semantics {
                                 selected = active
                                 contentDescription = "${day.date.dayTitle}，$amount 场考试"
                             }) {

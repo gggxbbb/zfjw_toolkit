@@ -1,5 +1,15 @@
 package icu.gxb.xzhmu_toolkit
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -23,7 +32,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,11 +42,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,9 +95,8 @@ internal fun SyncStatusButton(model: ToolkitModel, show: () -> Unit) {
     }
     IconButton(onClick = show, modifier = Modifier.semantics { contentDescription = description }) {
         when (status) {
-            SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession ->
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            SyncIndicatorStatus.UpToDate -> Icon(Icons.Rounded.Check, null, tint = status.meaning.colors().accent)
+            SyncIndicatorStatus.SyncingData, SyncIndicatorStatus.RefreshingSession, SyncIndicatorStatus.UpToDate ->
+                SyncProgressIcon(complete = status == SyncIndicatorStatus.UpToDate)
             SyncIndicatorStatus.NeedsAuth, SyncIndicatorStatus.PartialOrFailed -> {
                 val color = status.meaning.colors().accent
                 BadgedBox(badge = { Badge(Modifier.testTag("教务同步异常角标"), containerColor = color) }) {
@@ -91,6 +105,41 @@ internal fun SyncStatusButton(model: ToolkitModel, show: () -> Unit) {
                 }
             }
             else -> Icon(Icons.Rounded.Sync, null)
+        }
+    }
+}
+
+@Composable
+internal fun SyncProgressIcon(complete: Boolean) {
+    val transition = updateTransition(complete, label = "同步结果")
+    val progress by transition.animateFloat(
+        transitionSpec = { if (targetState) spring(dampingRatio = 0.56f, stiffness = 320f) else snap() },
+        label = "同步完成",
+    ) { if (it) 1f else 0f }
+    val rotation = if (!complete || !transition.currentState) {
+        rememberInfiniteTransition(label = "同步中").animateFloat(
+            0f, 360f, infiniteRepeatable(tween(950, easing = LinearEasing)), label = "进度环旋转",
+        )
+    } else null
+    val start = remember(complete) { if (complete) rotation?.value ?: 0f else 0f }
+    val loading = MaterialTheme.colorScheme.primary
+    val success = Meaning.Success.colors().accent
+    val path = remember { Path() }
+    Canvas(Modifier.size(22.dp).then(if (complete) Modifier else Modifier.progressSemantics())) {
+        val fraction = progress.coerceIn(0f, 1f)
+        val angle = if (complete) (if (start > 180f) start - 360f else start) * (1f - fraction)
+            else checkNotNull(rotation).value
+        val radius = size.minDimension / 2 - 1.dp.toPx()
+        // 两段圆弧的控制点逐渐移到对勾的两条直线上。
+        fun point(arc: Float, check: Float) = center.x + radius * (arc + (check - arc) * progress)
+        path.reset()
+        path.moveTo(point(-1f, -0.8f), point(0f, 0f))
+        path.cubicTo(point(-1f, -0.64f), point(0.77f, 0.16f), point(-0.17f, -0.46f), point(1.25f, 0.34f),
+            point(0.5f, -0.28f), point(0.866f, 0.52f))
+        path.cubicTo(point(1.167f, 0.09f), point(0.48f, 0.15f), point(1.167f, 0.46f), point(-0.48f, -0.22f),
+            point(0.5f, 0.83f), point(-0.866f, -0.59f))
+        rotate(angle) {
+            drawPath(path, lerp(loading, success, fraction), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }

@@ -9,7 +9,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -97,9 +99,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -124,7 +132,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.ZoneId
@@ -243,8 +250,6 @@ internal fun DetailValue(label: String, value: String) {
     }
 }
 
-private data class NavPillDrag(val target: Destination, val left: Float)
-
 @Composable
 internal fun FloatingNavPill(
     tabs: List<Destination>,
@@ -254,11 +259,6 @@ internal fun FloatingNavPill(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
-    val haptic = LocalHapticFeedback.current
-    val select by rememberUpdatedState(onSelect)
-    val bounds = remember(tabs) { mutableStateMapOf<Destination, Rect>() }
-    var drag by remember(tabs, selected, enabled) { mutableStateOf<NavPillDrag?>(null) }
-    val highlighted = drag?.target ?: selected
     val pillShadow = Modifier.shadow(
         elevation = if (dark) 1.dp else 2.dp,
         shape = CircleShape,
@@ -273,72 +273,99 @@ internal fun FloatingNavPill(
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = if (dark) 0.55f else 0.65f)),
     ) {
-        Box(
-            Modifier.padding(horizontal = 4.dp).pointerInput(tabs, selected, enabled) {
-                if (!enabled || selected == null) return@pointerInput
-                var grabOffset = 0f
-                detectDragGestures(
-                    orientationLock = Orientation.Horizontal,
-                    shouldAwaitTouchSlop = { true },
-                    onDragStart = { down, _, _ ->
-                        val current = bounds.getValue(selected)
-                        val x = down.position.x
-                        grabOffset = if (x in current.left..current.right) x - current.center.x else 0f
-                    },
-                    onDragCancel = { drag = null },
-                    onDragEnd = {
-                        val target = drag?.target
-                        drag = null
-                        if (target != null && target != selected) select(target)
-                    },
-                ) { change, _ ->
-                    val x = change.position.x - grabOffset
-                    val (target, tab) = bounds.minBy { abs(it.value.center.x - x) }
-                    if (target != (drag?.target ?: selected)) {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    }
-                    drag = NavPillDrag(target, (x - tab.width / 2).coerceIn(0f, size.width - tab.width))
-                }
-            },
-            contentAlignment = AbsoluteAlignment.CenterLeft,
-        ) {
-            val tabBounds = highlighted?.let(bounds::get)
-            if (tabBounds != null) {
-                val left by animateFloatAsState(
-                    drag?.left ?: tabBounds.left,
-                    if (drag == null) tween(180) else snap(),
-                    label = "导航背景位置",
-                )
-                Box(Modifier.absoluteOffset { IntOffset(left.roundToInt(), 0) }
-                    .size(with(LocalDensity.current) { tabBounds.width.toDp() }, 48.dp)
-                    .background(colors.primaryContainer, CircleShape)
-                    .testTag("导航选中背景"))
-            }
-            Row(Modifier.height(54.dp).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (tab in tabs) {
-                    FloatingNavItem(tab, selected == tab, highlighted == tab, enabled,
-                        Modifier.onPlaced { bounds[tab] = it.boundsInParent() }) { onSelect(tab) }
-                }
+        SlidingPillRow(tabs, selected, onSelect, colors.primaryContainer, "导航选中背景",
+            Modifier.height(54.dp).padding(horizontal = 4.dp), enabled) { tab, highlighted ->
+            val tint by animateColorAsState(if (highlighted) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                tween(180), label = "导航选中色")
+            Row(Modifier.height(48.dp).semantics { contentDescription = tab.title }.padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(checkNotNull(if (highlighted) tab.selectedIcon else tab.icon), null, Modifier.size(18.dp), tint)
+                Text(tab.title, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
             }
         }
     }
 }
 
+private data class PillPosition<T>(val item: T, val bounds: Rect)
+
+// 以相邻选项的中心为端点，让背景的宽度和位置随手指一起变化。
+private fun <T> List<PillPosition<T>>.atPosition(x: Float): PillPosition<T> {
+    val right = indexOfFirst { it.bounds.center.x >= x }
+    if (right < 0) return last()
+    if (right == 0) return first()
+    val from = this[right - 1]
+    val to = this[right]
+    val fraction = (x - from.bounds.center.x) / (to.bounds.center.x - from.bounds.center.x)
+    return PillPosition(if (fraction < 0.5f) from.item else to.item, lerp(from.bounds, to.bounds, fraction))
+}
+
 @Composable
-private fun FloatingNavItem(
-    destination: Destination, selected: Boolean, highlighted: Boolean, enabled: Boolean,
-    modifier: Modifier, open: () -> Unit,
+internal fun <T : Any> SlidingPillRow(
+    options: List<T>, selected: T?, onSelect: (T) -> Unit, indicatorColor: Color, indicatorTag: String,
+    modifier: Modifier = Modifier, enabled: Boolean = true, indicatorContentColor: Color? = null,
+    content: @Composable (T, Boolean) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val tint by animateColorAsState(if (highlighted) colors.onPrimaryContainer else colors.onSurfaceVariant, tween(180), label = "导航选中色")
-    Row(modifier.height(48.dp).clip(CircleShape)
-        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = open)
-        .semantics { contentDescription = destination.title }
-        .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(checkNotNull(if (highlighted) destination.selectedIcon else destination.icon), null, Modifier.size(18.dp), tint)
-        Text(destination.title, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+    val haptic = LocalHapticFeedback.current
+    val select by rememberUpdatedState(onSelect)
+    val bounds = remember(options) { mutableStateMapOf<T, Rect>() }
+    var drag by remember(options, selected, enabled) { mutableStateOf<PillPosition<T>?>(null) }
+    Box(
+        modifier.pointerInput(options, selected, enabled) {
+            if (!enabled || selected == null) return@pointerInput
+            var grabOffset = 0f
+            var positions = emptyList<PillPosition<T>>()
+            detectDragGestures(
+                orientationLock = Orientation.Horizontal,
+                shouldAwaitTouchSlop = { true },
+                onDragStart = { down, _, _ ->
+                    positions = bounds.map { PillPosition(it.key, it.value) }.sortedBy { it.bounds.center.x }
+                    val current = bounds.getValue(selected)
+                    val x = down.position.x
+                    grabOffset = if (x in current.left..current.right) x - current.center.x else 0f
+                },
+                onDragCancel = { drag = null },
+                onDragEnd = {
+                    val target = drag?.item
+                    drag = null
+                    if (target != null && target != selected) select(target)
+                },
+            ) { change, _ ->
+                val next = positions.atPosition(change.position.x - grabOffset)
+                if (next.item != (drag?.item ?: selected)) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                drag = next
+            }
+        },
+        contentAlignment = AbsoluteAlignment.CenterLeft,
+    ) {
+        val target = drag?.bounds ?: selected?.let(bounds::get)
+        val rect = if (target != null) {
+            val animated by animateRectAsState(target, if (drag == null) spring(dampingRatio = 0.84f, stiffness = 600f) else snap(),
+                label = "胶囊选中背景")
+            drag?.bounds ?: animated
+        } else null
+        if (rect != null) {
+            Box(Modifier.absoluteOffset { IntOffset(rect.left.roundToInt(), 0) }
+                .size(with(LocalDensity.current) { rect.size.toDpSize() })
+                .background(indicatorColor, CircleShape)
+                .testTag(indicatorTag))
+        }
+        // 高亮横跨两个标签时，只改变背景覆盖部分的文字颜色。
+        val labels = if (indicatorContentColor != null && rect != null) {
+            Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                drawContent()
+                drawRoundRect(indicatorContentColor, topLeft = rect.topLeft, size = rect.size,
+                    cornerRadius = CornerRadius(rect.height / 2), blendMode = BlendMode.SrcAtop)
+            }
+        } else Modifier
+        Row(labels.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            for (item in options) {
+                Box(Modifier.onPlaced { bounds[item] = it.boundsInParent() }.clip(CircleShape)
+                    .selectable(selected == item, enabled = enabled, role = Role.Tab, onClick = { onSelect(item) })) {
+                    content(item, (drag?.item ?: selected) == item)
+                }
+            }
+        }
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpRect
 import androidx.core.view.ViewCompat
@@ -82,7 +83,15 @@ class HomeAndTimetableTest {
                 compose.onNodeWithContentDescription("关闭选择教学周").performClick()
                 compose.onNodeWithContentDescription("回本周").performClick()
                 compose.onNodeWithContentDescription("选择教学周，当前第 13 周").assertIsDisplayed()
-                compose.onNodeWithText("20:30", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("周课表").performTouchInput {
+                    swipeUp(startY = height * 0.7f, endY = height * 0.15f)
+                }
+                compose.onNodeWithText("20:30", useUnmergedTree = true).assertIsDisplayed()
+                val last = compose.onNodeWithText("21:20", useUnmergedTree = true).assertIsDisplayed()
+                compose.onAllNodes(hasTestTag("悬浮导航")).fetchSemanticsNodes().singleOrNull()?.let { dock ->
+                    assertTrue(last.fetchSemanticsNode().boundsInRoot.bottom <= dock.boundsInRoot.top)
+                }
+                captureReviewScreen("week-last-period")
             } finally {
                 runBlocking { store.restoreBackup(store.previewBackup(backup), replace = true) }
             }

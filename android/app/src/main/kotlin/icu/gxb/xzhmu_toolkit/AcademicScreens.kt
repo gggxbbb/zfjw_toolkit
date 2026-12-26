@@ -1,7 +1,14 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,8 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
@@ -48,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,12 +72,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -239,7 +245,12 @@ private fun GradesScreen(
                 item(key = "semester-$semester") {
                     val totals = semesters[semester]
                     val count = if (filtering) "筛选命中 ${entries.size} 门" else "${totals?.count ?: 0} 门"
-                    val rotation by animateFloatAsState(if (isExpanded) 180f else 0f, label = "学期展开箭头")
+                    val expansion = key(matchingTerm, failingOnly, degreeOnly) {
+                        updateTransition(isExpanded, label = "学期成绩展开")
+                    }
+                    val rotation by expansion.animateFloat(transitionSpec = { tween(220) }, label = "学期展开箭头") {
+                        if (it) 180f else 0f
+                    }
                     SheetCard {
                         Surface(
                             onClick = { expanded = expanded + (semester to !isExpanded) },
@@ -251,7 +262,8 @@ private fun GradesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(semester, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(semester, style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
+                                        fontWeight = FontWeight.SemiBold)
                                     Text(
                                         "$count · ${display(totals?.totalCredits ?: 0.0, 1)} 学分",
                                         style = MaterialTheme.typography.labelMedium,
@@ -268,13 +280,19 @@ private fun GradesScreen(
                                 )
                             }
                         }
-                        if (isExpanded) {
-                            entries.forEach { entry ->
-                                HorizontalDivider(
-                                    Modifier.padding(horizontal = 14.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                )
-                                GradeRecordRow(entry) { focus.clearFocus(); selected = entry }
+                        expansion.AnimatedVisibility(
+                            visible = { it },
+                            enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(150)),
+                            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(160)),
+                        ) {
+                            Column {
+                                entries.forEach { entry ->
+                                    HorizontalDivider(
+                                        Modifier.padding(horizontal = 14.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    )
+                                    GradeRecordRow(entry) { focus.clearFocus(); selected = entry }
+                                }
                             }
                         }
                     }
@@ -404,46 +422,26 @@ private fun GpaHero(data: ToolkitData, stats: GradeStats, degreeOnly: Boolean, t
 @Composable
 private fun ScopeSegmentedToggle(degreeOnly: Boolean, toggle: () -> Unit) {
     val content = LocalContentColor.current
+    val scheme = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
         color = content.copy(alpha = 0.12f),
     ) {
-        Row(Modifier.padding(3.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            ScopeSegment("全部课程", selected = !degreeOnly) { if (degreeOnly) toggle() }
-            ScopeSegment(
-                "仅看学位课",
-                selected = degreeOnly,
-                modifier = Modifier.semantics { contentDescription = "仅看学位课" },
-                onClick = { if (!degreeOnly) toggle() },
+        SlidingPillRow(
+            options = listOf(false, true), selected = degreeOnly, onSelect = { if (it != degreeOnly) toggle() },
+            indicatorColor = scheme.primary, indicatorTag = "成绩筛选背景", modifier = Modifier.padding(3.dp),
+            indicatorContentColor = scheme.onPrimary,
+        ) { degree, _ ->
+            Text(
+                if (degree) "仅看学位课" else "全部课程",
+                Modifier.semantics { if (degree) contentDescription = "仅看学位课" }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = content,
+                maxLines = 1,
             )
         }
-    }
-}
-
-@Composable
-private fun ScopeSegment(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val content = LocalContentColor.current
-    Box(
-        modifier
-            .clip(CircleShape)
-            .background(if (selected) scheme.primary else Color.Transparent)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) scheme.onPrimary else content.copy(alpha = 0.85f),
-            maxLines = 1,
-        )
     }
 }
 

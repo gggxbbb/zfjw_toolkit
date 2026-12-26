@@ -1,7 +1,9 @@
 package icu.gxb.xzhmu_toolkit
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -10,8 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.School
@@ -19,10 +23,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,11 +38,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -100,7 +110,7 @@ internal fun PlanGoalSummary(
 @Composable
 private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly: Boolean, editGoals: () -> Unit) {
     var expanded by rememberSaveable(degreeOnly) { mutableStateOf(false) }
-    var prediction by rememberSaveable(degreeOnly) { mutableFloatStateOf(3f) }
+    val prediction = rememberSaveable(degreeOnly) { mutableFloatStateOf(3f) }
     val need = analysis.required
     val (state, meaning) = when {
         need != null && need <= 0.0 -> "已达成" to Meaning.Success
@@ -144,8 +154,13 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
                 TextButton(onClick = editGoals, enabled = !LocalBusy.current) { Text("修改目标") }
             }
             if (analysis.remaining > 0) {
-                DetailValue("假设剩余课程平均 GPA", display(prediction.toDouble(), 1))
-                ScoreSlider("假设剩余课程平均 GPA", prediction, 5f, listOf(2.5f, 3f, 3.5f, 4f), 1) { prediction = it }
+                PredictionSlider(prediction, need)
+                val projected = analysis.project(prediction.floatValue.toDouble())
+                val meetsGoal = projected >= target
+                val resultColor by animateColorAsState(
+                    if (meetsGoal) Meaning.Success.colors().onContainer else MaterialTheme.colorScheme.primary,
+                    label = "预测达标颜色",
+                )
                 Surface(
                     Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
@@ -158,11 +173,16 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
                     ) {
                         Text("预计最终 GPA", style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        AnimatedNumericText(
-                            display(analysis.project(prediction.toDouble())),
-                            MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AnimatedVisibility(meetsGoal) {
+                                Icon(Icons.Rounded.CheckCircle, "预计达到目标", Modifier.size(18.dp), tint = resultColor)
+                            }
+                            AnimatedNumericText(
+                                display(projected),
+                                MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = resultColor,
+                            )
+                        }
                     }
                 }
             }
@@ -170,23 +190,59 @@ private fun GoalPrediction(analysis: TargetAnalysis, target: Double, degreeOnly:
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ScoreSlider(label: String, value: Float, max: Float, presets: List<Float>, digits: Int, onChange: (Float) -> Unit) {
+private fun PredictionSlider(prediction: MutableFloatState, required: Double?) {
+    val label = "假设剩余课程平均 GPA"
+    var value by prediction
+    val threshold = required?.takeIf { it > 0.0 && it <= 5.0 }
     val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    var crossed by remember(threshold) { mutableStateOf(false) }
+    val marker = Meaning.Success.colors().accent
+    val outline = MaterialTheme.colorScheme.surface
+    DetailValue(label, display(value.toDouble()))
     Slider(
-        value,
-        onChange,
-        valueRange = 0f..max,
-        onValueChangeFinished = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) },
-        modifier = Modifier.semantics { contentDescription = label },
+        value = value,
+        onValueChange = { next ->
+            if (threshold != null && (value >= threshold) != (next >= threshold)) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                crossed = true
+            }
+            value = next
+        },
+        valueRange = 0f..5f,
+        onValueChangeFinished = {
+            if (!crossed) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            crossed = false
+        },
+        modifier = Modifier.semantics {
+            contentDescription = label
+            stateDescription = if (threshold == null) display(value.toDouble())
+                else "${display(value.toDouble())}，达标需要 ${display(threshold)}"
+        },
+        interactionSource = interaction,
+        thumb = { SliderDefaults.Thumb(interaction) },
+        track = { state ->
+            SliderDefaults.Track(sliderState = state, modifier = Modifier.drawWithContent {
+                drawContent()
+                if (threshold != null) {
+                    val fraction = (threshold / 5.0).toFloat()
+                    val x = size.width * if (layoutDirection == LayoutDirection.Rtl) 1f - fraction else fraction
+                    val position = Offset(x, center.y)
+                    drawCircle(outline, 5.dp.toPx(), position)
+                    drawCircle(marker, 3.dp.toPx(), position)
+                }
+            })
+        },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (preset in presets) {
-            val shown = display(preset.toDouble(), digits)
+        for (preset in listOf(2.5f, 3f, 3.5f, 4f)) {
+            val shown = display(preset.toDouble(), 1)
             FilterChip(value == preset, onClick = {
                 if (value != preset) {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    onChange(preset)
+                    value = preset
                 }
             }, label = { Text(shown) }, modifier = Modifier.semantics { contentDescription = "$label $shown" })
         }
