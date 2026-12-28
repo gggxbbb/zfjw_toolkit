@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.outlined.Aod
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DateRange
@@ -218,6 +219,11 @@ internal fun HomeScreenContent(
     ToolkitScreen(
         title = homeDateTitle(today),
         titleContent = { HomeDateHeading(today, term?.weekAt(today)) },
+        actions = {
+            IconButton(onClick = { open(Destination.Standby) }, enabled = !model.busy) {
+                Icon(Icons.Outlined.Aod, Destination.Standby.title)
+            }
+        },
         containerColor = homeCanvas,
     ) { padding ->
         HomeRefreshBox(padding, model.dormRefreshing, model.backgroundSync.status, onRefresh = {

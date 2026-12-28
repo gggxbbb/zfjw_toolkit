@@ -3,6 +3,8 @@ package icu.gxb.xzhmu_toolkit
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -68,6 +70,7 @@ import java.time.LocalDate
 
 internal enum class Destination(val title: String, val icon: ImageVector? = null, val selectedIcon: ImageVector? = null) {
     Home("首页", Icons.Outlined.Home, Icons.Rounded.Home),
+    Standby("墨水屏待机"),
     Timetable("课表", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
     Grades("成绩", Icons.Outlined.School, Icons.Rounded.School),
     Settings("设置"),
@@ -195,13 +198,22 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                         nav,
                         startDestination = Destination.Home.name,
                         enterTransition = {
-                            if (targetState.destination.route in tabRoutes) fadeIn(tween(180))
+                            if (targetState.destination.route == Destination.Standby.name) EnterTransition.None
+                            else if (targetState.destination.route in tabRoutes) fadeIn(tween(180))
                             else fadeIn(tween(200)) + slideInHorizontally(tween(200)) { it / 10 }
                         },
-                        exitTransition = { fadeOut(tween(150)) },
-                        popEnterTransition = { fadeIn(tween(180)) },
+                        exitTransition = {
+                            if (targetState.destination.route == Destination.Standby.name ||
+                                initialState.destination.route == Destination.Standby.name) ExitTransition.None
+                            else fadeOut(tween(150))
+                        },
+                        popEnterTransition = {
+                            if (initialState.destination.route == Destination.Standby.name) EnterTransition.None
+                            else fadeIn(tween(180))
+                        },
                         popExitTransition = {
-                            if (initialState.destination.route in tabRoutes) fadeOut(tween(150))
+                            if (initialState.destination.route == Destination.Standby.name) ExitTransition.None
+                            else if (initialState.destination.route in tabRoutes) fadeOut(tween(150))
                             else fadeOut(tween(200)) + slideOutHorizontally(tween(200)) { it / 10 }
                         },
                     ) {
@@ -212,6 +224,10 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                                     LoadState(padding, model.loadError, model::refresh)
                                 }
                             } else renderRoot { HomeScreen(data, model, showSync, open) }
+                        }
+                        composable(Destination.Standby.name) {
+                            if (data != null) StandbyScreen(data, model.store, back)
+                            else ToolkitScreen(Destination.Standby.title, back) { LoadState(it, model.loadError, model::refresh) }
                         }
                         composable(Destination.Grades.name) { data?.let { renderRoot { AcademicScreen(it, model, open, showHiddenGrades) } } }
                         composable(Destination.CreditAudit.name) { data?.let { CreditAuditScreen(it, model, open, back) } }
@@ -266,7 +282,7 @@ internal fun ToolkitApp(model: ToolkitModel, nav: NavHostController = rememberNa
                     }
                     }
                 }
-                AnimatedVisibility(
+                if (route != Destination.Standby.name) AnimatedVisibility(
                     visible = showPill,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
                     enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
