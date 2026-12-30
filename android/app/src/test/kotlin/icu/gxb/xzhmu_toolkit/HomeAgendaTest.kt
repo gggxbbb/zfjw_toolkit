@@ -1,6 +1,7 @@
 package icu.gxb.xzhmu_toolkit
 
 import java.time.LocalDate
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -26,7 +27,24 @@ class HomeAgendaTest {
         assertEquals(HomeAgenda.Today(listOf(first)), homeAgenda(first.ends.minusSeconds(1), terms, schedules))
         assertEquals(HomeAgenda.Tomorrow(emptyList(), thursday), homeAgenda(first.ends, terms, schedules))
         assertEquals(HomeAgenda.Tomorrow(listOf(thursday), null), homeAgenda(monday.plusDays(2).atNoon(), terms, schedules))
+        assertEquals(HomeAgenda.Tomorrow(emptyList(), null), homeAgenda(first.ends, terms, mapOf(term.id to emptyList())))
         assertEquals(HomeAgenda.Missing, homeAgenda(first.ends, terms, emptyMap()))
+    }
+
+    @Test
+    fun hidesTheClassCardAtTheLastBellUntilVacationEvenWithNextTermLoaded() {
+        val last = CampusClass(term.id, monday, ClassSession("内科学", 1, 1, 1, 2))
+        val spring = CampusClass(nextTerm.id, nextTerm.monday, ClassSession("生理学", 1, 1, 6, 8))
+        val schedules = mapOf(term.id to listOf(last), nextTerm.id to listOf(spring))
+        fun cardsAt(time: LocalDateTime) = orderedHomeCards(
+            homeAgenda(time, terms, schedules), dormConfigured = false, depleted = false, low = false,
+            increasedUsage = false, priorityExam = false, hasChanges = false, hasPendingTerm = false,
+        )
+
+        assertEquals(listOf(HomeCard.Classes, HomeCard.Exam), cardsAt(monday.atTime(9, 29, 59)))
+        assertEquals(listOf(HomeCard.Exam), cardsAt(monday.atTime(9, 30)))
+        assertEquals(listOf(HomeCard.Exam), cardsAt(monday.plusWeeks(16).minusDays(1).atNoon()))
+        assertEquals(listOf(HomeCard.Classes, HomeCard.Exam), cardsAt(monday.plusWeeks(16).atStartOfDay()))
     }
 
     @Test

@@ -58,20 +58,23 @@ class HomeUpdatesTest {
                     ClassSession("神经病学", 1, 1, 6, 8), ClassSession("医学实验", 1, 1, 11, 12), wednesdayClass))
                 val exam = Exam("E1", "假期补考", "$holiday (13:30-15:00)", "东校区", "", "", "", "")
                 var destination: Destination? = null
-                val data = runBlocking {
+                runBlocking {
                     database.dao().clearPending()
                     database.dao().clearChanges()
                     store.saveTimetable(oldTerm, monday, 1, null)
                     store.saveTimetable(nextTerm, monday.plusWeeks(1), 1, null)
                     store.saveExams(ExamCapture(nextTerm.term, nextTerm.label, listOf(exam)))
-                    store.load()
                 }
+                val model = compose.runOnIdle { ViewModelProvider(compose.activity)[ToolkitModel::class.java] }
+                compose.waitUntil(5_000) { !model.busy }
                 compose.runOnUiThread {
-                    val model = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
+                    model.refresh()
                     compose.activity.setContent {
                         ToolkitTheme {
                             CompositionLocalProvider(LocalSnackbar provides remember { SnackbarHostState() }) {
-                                HomeScreenContent(data, model, now.value, { destination = Destination.SyncProgress }) { destination = it }
+                                model.data?.let { data ->
+                                    HomeScreenContent(data, model, now.value, { destination = Destination.SyncProgress }) { destination = it }
+                                }
                             }
                         }
                     }
@@ -98,7 +101,6 @@ class HomeUpdatesTest {
                 compose.onNodeWithTag("首页内容").performScrollToNode(hasText("查看课表"))
                 compose.onNodeWithText("查看课表").performClick()
                 compose.runOnIdle {
-                    val model = ViewModelProvider(compose.activity)[ToolkitModel::class.java]
                     assertEquals(Destination.Timetable, destination)
                     assertEquals(nextTerm.term, model.selectedTerm)
                     assertEquals(1, model.selectedWeek)
@@ -126,6 +128,32 @@ class HomeUpdatesTest {
                 compose.runOnIdle { destination = null }
                 compose.onNodeWithText("查看课表").performClick()
                 compose.runOnIdle { assertEquals(Destination.Timetable, destination) }
+
+                compose.runOnUiThread { now.value = wednesday.atTime(11, 9) }
+                waitForText("正在上课 · 剩余 1 分钟")
+                compose.runOnUiThread { now.value = wednesday.atTime(11, 10) }
+                compose.onNodeWithTag("首页卡片-${HomeCard.Classes.name}").assertDoesNotExist()
+                assertFirst(HomeCard.Exam)
+                captureReviewScreen("home-after-last-class")
+
+                val makeup = ClassSession("内科学补课", 1, 5, 6, 7)
+                val save = compose.runOnIdle {
+                    model.startOnlineSave(CaptureBatch(timetable = nextTerm.copy(sessions = nextTerm.sessions + makeup)),
+                        emptyList(), Instant.now().epochSecond + 1)
+                }
+                runBlocking { save.await() }
+                waitForText("我知道了")
+                compose.onNodeWithText("我知道了").performClick()
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText("我知道了")).fetchSemanticsNodes().isEmpty() }
+                waitForText("明天无课")
+                assertFirst(HomeCard.Classes)
+                compose.onNodeWithText("下次上课 · ${homeDateTitle(wednesday.plusDays(2))}").assertIsDisplayed()
+                compose.onNodeWithContentDescription("查看${makeup.name}课次详情").assertIsDisplayed()
+                captureReviewScreen("home-makeup")
+                compose.runOnUiThread { now.value = wednesday.plusDays(2).atTime(15, 30) }
+                compose.onNodeWithTag("首页卡片-${HomeCard.Classes.name}").assertDoesNotExist()
+                assertFirst(HomeCard.Exam)
+
                 compose.runOnUiThread { now.value = holiday.atTime(13, 30) }
                 waitForText("进行中")
                 assertFirst(HomeCard.Exam)

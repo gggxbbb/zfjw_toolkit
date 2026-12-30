@@ -14,6 +14,7 @@ internal fun List<TimetableTerm>.homeTermAt(date: LocalDate) =
 internal sealed interface HomeAgenda {
     data class Today(val classes: List<CampusClass>) : HomeAgenda
     data class Tomorrow(val classes: List<CampusClass>, val next: CampusClass?) : HomeAgenda
+    data object ClassesFinished : HomeAgenda
     data class Vacation(val termEnded: Boolean, val nextStart: LocalDate?) : HomeAgenda
     data object Missing : HomeAgenda
 }
@@ -33,15 +34,13 @@ internal fun homeAgenda(
     val currentClasses = current?.let { schedules[it.id] ?: return HomeAgenda.Missing }.orEmpty()
     val remaining = currentClasses.filter { it.date == today && it.ends > now }
     if (remaining.isNotEmpty()) return HomeAgenda.Today(remaining)
-    if (upcoming != null) {
-        val schedule = schedules[upcoming.id] ?: return HomeAgenda.Missing
-        val classes = schedule.filter { it.date == tomorrow }
-        val next = if (classes.isEmpty()) {
-            val nextTerm = terms.filter { it.monday > tomorrow }.minByOrNull(TimetableTerm::monday)
-            schedule.firstOrNull { it.date > tomorrow } ?: schedules[nextTerm?.id]?.firstOrNull()
-        } else null
-        return HomeAgenda.Tomorrow(classes, next)
-    }
+
+    val schedule = upcoming?.let { schedules[it.id] ?: return HomeAgenda.Missing }
+    val classes = schedule.orEmpty().filter { it.date == tomorrow }
+    if (classes.isNotEmpty()) return HomeAgenda.Tomorrow(classes, null)
+    if (currentClasses.isNotEmpty() && currentClasses.none { it.ends > now }) return HomeAgenda.ClassesFinished
+    if (schedule != null) return HomeAgenda.Tomorrow(emptyList(), schedule.firstOrNull { it.date > tomorrow })
+
     if (terms.isEmpty()) return HomeAgenda.Missing
     return HomeAgenda.Vacation(
         termEnded = terms.any { it.monday <= today },
@@ -69,7 +68,11 @@ internal fun orderedHomeCards(
     if (hasChanges) add(HomeCard.Updates)
     if (dormConfigured && !depleted && !low && increasedUsage) add(HomeCard.Electricity)
     if (hasPendingTerm) add(HomeCard.PendingTerm)
-    if (agenda !is HomeAgenda.Today && !(agenda == HomeAgenda.Missing && hasPendingTerm)) add(HomeCard.Classes)
+    when (agenda) {
+        is HomeAgenda.Today, HomeAgenda.ClassesFinished -> Unit
+        HomeAgenda.Missing -> if (!hasPendingTerm) add(HomeCard.Classes)
+        is HomeAgenda.Tomorrow, is HomeAgenda.Vacation, null -> add(HomeCard.Classes)
+    }
     if (hasAppUpdate) add(HomeCard.AppUpdate)
     if (!priorityExam) add(HomeCard.Exam)
     if (dormConfigured && HomeCard.Electricity !in this) add(HomeCard.Electricity)

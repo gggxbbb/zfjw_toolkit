@@ -139,7 +139,7 @@ private fun relativeDate(date: LocalDateTime, today: LocalDate): String {
 internal fun HomeScreen(data: ToolkitData, model: ToolkitModel, showSync: () -> Unit, open: (Destination) -> Unit) {
     val now by produceState(LocalDateTime.now(campusZone)) {
         while (true) {
-            delay(15_000)
+            delay(15_000 - System.currentTimeMillis() % 15_000)
             value = LocalDateTime.now(campusZone)
         }
     }
@@ -153,8 +153,7 @@ internal fun HomeScreenContent(
     val today = now.toLocalDate()
     val term = data.terms.homeTermAt(today)
     val relevantTerms = remember(data.terms, today) {
-        listOfNotNull(term, data.terms.homeTermAt(today.plusDays(1)),
-            data.terms.filter { it.monday > today.plusDays(1) }.minByOrNull(TimetableTerm::monday)).distinctBy { it.id }
+        listOfNotNull(term, data.terms.homeTermAt(today.plusDays(1))).distinctBy { it.id }
     }
     var schedules by remember(relevantTerms) { mutableStateOf<Map<String, List<CampusClass>?>?>(null) }
     var scheduleError by remember(relevantTerms) { mutableStateOf<String?>(null) }
@@ -168,6 +167,7 @@ internal fun HomeScreenContent(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            schedules = null
             scheduleError = error.message ?: "课表加载失败"
         }
     }
@@ -421,6 +421,7 @@ private fun HomeClasses(
     }
     when (agenda) {
         null -> HomeCardSurface { HomeSummaryCardHeader(Icons.Rounded.AccessTime, "正在读取课表", loading = true) }
+        HomeAgenda.ClassesFinished -> Unit
         HomeAgenda.Missing -> EmptyStateCard("尚未同步课表", "同步后可查看上课时间和地点。", Icons.Rounded.School) {
             Button(onClick = sync, modifier = Modifier.fillMaxWidth()) { Text("同步教务数据") }
         }
